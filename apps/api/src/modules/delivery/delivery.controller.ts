@@ -102,6 +102,31 @@ export class DeliveryController {
     return this.deliveryService.createDelivery(user, dto);
   }
 
+  @UseGuards(RolesGuard)
+  @Roles(RoleName.VENDOR_OWNER, RoleName.VENDOR_STAFF)
+  @Get('deliveries/:id/nearby-agents')
+  listNearbyAgents(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.deliveryService.listNearbyAgentsForVendor(user, id);
+  }
+
+  @UseGuards(RolesGuard)
+  @Roles(RoleName.VENDOR_OWNER, RoleName.VENDOR_STAFF)
+  @Post('deliveries/:id/assign/:agentId')
+  assignNearbyAgent(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Param('agentId') agentId: string,
+  ) {
+    return this.deliveryService.assignNearbyAgent(user, id, agentId);
+  }
+
+  @UseGuards(RolesGuard)
+  @Roles(RoleName.VENDOR_OWNER, RoleName.VENDOR_STAFF)
+  @Post('deliveries/:id/assign-nearest')
+  assignNearestAgent(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.deliveryService.assignNearestAgent(user, id);
+  }
+
   // ---- Négociation de tarif ----
 
   @Post('deliveries/:id/negotiate')

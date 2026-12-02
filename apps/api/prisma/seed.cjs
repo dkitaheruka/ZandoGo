@@ -176,7 +176,15 @@ async function main() {
   // 5. Boutique vendeur démo active
   const demoStore = await prisma.vendorStore.upsert({
     where: { slug: 'boutique-virunga-wax' },
-    update: {},
+    update: {
+      ownerId: vendorUser.id,
+      storeName: 'Boutique Virunga Wax',
+      city: 'Goma',
+      status: 'ACTIVE',
+      isCertified: true,
+      hasMonthlyAd: true,
+      monthlyAdPlan: 'PRO_CAROUSEL',
+    },
     create: {
       ownerId: vendorUser.id,
       storeName: 'Boutique Virunga Wax',
@@ -192,7 +200,7 @@ async function main() {
 
   const terroirStore = await prisma.vendorStore.upsert({
     where: { slug: 'marche-kivu-nature' },
-    update: {},
+    update: { ownerId: terroirVendor.id, storeName: 'Marché Kivu Nature', city: 'Goma', status: 'ACTIVE', isCertified: true },
     create: {
       ownerId: terroirVendor.id,
       storeName: 'Marché Kivu Nature',
@@ -206,7 +214,7 @@ async function main() {
 
   const techStore = await prisma.vendorStore.upsert({
     where: { slug: 'goma-tech-energie' },
-    update: {},
+    update: { ownerId: techVendor.id, storeName: 'Goma Tech & Énergie', city: 'Goma', status: 'ACTIVE', hasMonthlyAd: true, monthlyAdPlan: 'PRO_CAROUSEL' },
     create: {
       ownerId: techVendor.id,
       storeName: 'Goma Tech & Énergie',
@@ -221,7 +229,7 @@ async function main() {
 
   const atelierStore = await prisma.vendorStore.upsert({
     where: { slug: 'atelier-umoja-bukavu' },
-    update: {},
+    update: { ownerId: atelierVendor.id, storeName: 'Atelier Umoja Bukavu', city: 'Bukavu', status: 'ACTIVE' },
     create: {
       ownerId: atelierVendor.id,
       storeName: 'Atelier Umoja Bukavu',
@@ -234,7 +242,7 @@ async function main() {
 
   const transportStore = await prisma.vendorStore.upsert({
     where: { slug: 'kivu-express-goma' },
-    update: {},
+    update: { ownerId: transportVendor.id, storeName: 'Kivu Express', city: 'Goma', status: 'ACTIVE' },
     create: {
       ownerId: transportVendor.id,
       storeName: 'Kivu Express',

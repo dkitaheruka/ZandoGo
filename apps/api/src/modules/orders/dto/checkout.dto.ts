@@ -1,5 +1,5 @@
 import { Currency } from '@prisma/client';
-import { IsEnum, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { IsBoolean, IsEnum, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 
 export class CheckoutDto {
   @IsOptional()
@@ -13,4 +13,8 @@ export class CheckoutDto {
   @IsString()
   @MaxLength(80)
   deliveryOptionId?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  vendorMayChooseAgent?: boolean;
 }

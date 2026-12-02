@@ -820,9 +820,22 @@ export class PaymentsService {
       for (const subOrder of transaction.order.subOrders) {
         await tx.orderSubOrder.update({ where: { id: subOrder.id }, data: { status: 'CANCELLED' } });
         for (const item of subOrder.items) {
-          await tx.productVariant.update({
+          const variant = await tx.productVariant.update({
             where: { id: item.productVariantId },
             data: { stockQty: { increment: item.quantity } },
+            select: { productId: true, stockQty: true },
+          });
+          await tx.productStockMovement.create({
+            data: {
+              productId: variant.productId,
+              variantId: item.productVariantId,
+              movementType: 'ORDER_CANCELLED',
+              quantityDelta: item.quantity,
+              quantityBefore: variant.stockQty - item.quantity,
+              quantityAfter: variant.stockQty,
+              referenceId: transaction.orderId,
+              note: `Stock restitué après échec du paiement ${transaction.order.orderNumber}`,
+            },
           });
         }
       }

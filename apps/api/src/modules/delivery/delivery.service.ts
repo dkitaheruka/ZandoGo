@@ -26,6 +26,7 @@ import { PingDto } from './dto/ping.dto';
 // Barème simple, à externaliser en configuration plus tard
 const BASE_FEE_USD = 1;
 const PER_KM_FEE_USD = 0.4;
+const AGENT_LOCATION_MAX_AGE_MS = 5 * 60 * 1000;
 
 @Injectable()
 export class DeliveryService {
@@ -246,8 +247,16 @@ export class DeliveryService {
     if (subOrder.store.ownerId !== user.id && !isStaff) {
       throw new ForbiddenException("Vous n'êtes pas membre autorisé de cette boutique");
     }
-    if (!subOrder.order.deliveryAddress?.latitude || !subOrder.order.deliveryAddress?.longitude) {
+    if (
+      subOrder.order.deliveryAddress?.latitude == null ||
+      subOrder.order.deliveryAddress?.longitude == null
+    ) {
       throw new BadRequestException("L'adresse de livraison du client n'a pas de coordonnées GPS");
+    }
+    if (dto.mode === 'vendor_choose' && !subOrder.order.vendorMayChooseAgent) {
+      throw new ForbiddenException(
+        'Le client n’a pas autorisé la boutique à choisir le livreur.',
+      );
     }
 
     const distanceKm = haversineDistanceKm(
@@ -275,10 +284,127 @@ export class DeliveryService {
       if (!dto.dedicatedAgentId) {
         throw new BadRequestException('dedicatedAgentId est requis pour le mode vendor_dedicated');
       }
+      const dedicatedAgent = await this.prisma.deliveryAgent.findUnique({
+        where: { id: dto.dedicatedAgentId },
+      });
+      if (
+        !dedicatedAgent ||
+        dedicatedAgent.affiliation !== 'VENDOR_DEDICATED' ||
+        dedicatedAgent.vendorStoreId !== subOrder.storeId
+      ) {
+        throw new BadRequestException('Ce livreur n’est pas rattaché à cette boutique.');
+      }
       return this.assignAgent(delivery.id, dto.dedicatedAgentId);
     }
 
+    if (dto.mode === 'vendor_choose') return delivery;
     return this.autoAssignFromPool(delivery.id);
+  }
+
+  async listNearbyAgentsForVendor(user: AuthenticatedUser, deliveryId: string) {
+    const delivery = await this.prisma.delivery.findUnique({
+      where: { id: deliveryId },
+      include: { subOrder: { include: { store: true, order: true } } },
+    });
+    if (!delivery) throw new NotFoundException('Course introuvable');
+    const isStoreMember =
+      delivery.subOrder.store.ownerId === user.id ||
+      user.roles.some(
+        (role) => role.role === RoleName.VENDOR_STAFF && role.scopeId === delivery.subOrder.storeId,
+      );
+    if (!isStoreMember) throw new ForbiddenException('Accès non autorisé à cette course');
+    if (!delivery.subOrder.order.vendorMayChooseAgent) {
+      throw new ForbiddenException('Le client n’a pas autorisé le choix du livreur par la boutique.');
+    }
+    if (delivery.status !== 'AWAITING_ASSIGNMENT' || delivery.agentId) {
+      throw new BadRequestException('Cette course a déjà été attribuée ou a commencé.');
+    }
+
+    const availableAgents = await this.prisma.deliveryAgent.findMany({
+      where: {
+        affiliation: 'PLATFORM_POOL',
+        status: 'AVAILABLE',
+        currentLat: { not: null },
+        currentLng: { not: null },
+        lastPingAt: { gte: new Date(Date.now() - AGENT_LOCATION_MAX_AGE_MS) },
+      },
+      include: { user: { select: { fullName: true } } },
+    });
+
+    return availableAgents
+      .map((agent) => ({
+        id: agent.id,
+        fullName: agent.user.fullName,
+        vehicleType: agent.vehicleType,
+        distanceKm: Number(
+          haversineDistanceKm(
+            delivery.pickupLat,
+            delivery.pickupLng,
+            agent.currentLat!,
+            agent.currentLng!,
+          ).toFixed(1),
+        ),
+        lastSeenAt: agent.lastPingAt?.toISOString(),
+      }))
+      .sort((a, b) => a.distanceKm - b.distanceKm);
+  }
+
+  async assignNearbyAgent(user: AuthenticatedUser, deliveryId: string, agentId: string) {
+    const delivery = await this.prisma.delivery.findUnique({
+      where: { id: deliveryId },
+      include: { subOrder: { include: { store: true, order: true } } },
+    });
+    if (!delivery) throw new NotFoundException('Course introuvable');
+    const isStoreMember =
+      delivery.subOrder.store.ownerId === user.id ||
+      user.roles.some(
+        (role) => role.role === RoleName.VENDOR_STAFF && role.scopeId === delivery.subOrder.storeId,
+      );
+    if (!isStoreMember) throw new ForbiddenException('Accès non autorisé à cette course');
+    if (!delivery.subOrder.order.vendorMayChooseAgent) {
+      throw new ForbiddenException('Le client n’a pas autorisé le choix du livreur par la boutique.');
+    }
+
+    const agent = await this.prisma.deliveryAgent.findFirst({
+      where: {
+        id: agentId,
+        affiliation: 'PLATFORM_POOL',
+        status: 'AVAILABLE',
+        currentLat: { not: null },
+        currentLng: { not: null },
+        lastPingAt: { gte: new Date(Date.now() - AGENT_LOCATION_MAX_AGE_MS) },
+      },
+    });
+    if (!agent) throw new BadRequestException('Ce livreur n’est plus disponible à proximité.');
+
+    const assigned = await this.assignAgent(deliveryId, agentId);
+    await this.audit.log({
+      actorUserId: user.id,
+      action: 'delivery.agent_assigned_by_vendor',
+      entityType: 'Delivery',
+      entityId: deliveryId,
+      afterState: { agentId },
+    });
+    return assigned;
+  }
+
+  async assignNearestAgent(user: AuthenticatedUser, deliveryId: string) {
+    const delivery = await this.prisma.delivery.findUnique({
+      where: { id: deliveryId },
+      include: { subOrder: { include: { store: true } } },
+    });
+    if (!delivery) throw new NotFoundException('Course introuvable');
+    const isStoreMember =
+      delivery.subOrder.store.ownerId === user.id ||
+      user.roles.some(
+        (role) => role.role === RoleName.VENDOR_STAFF && role.scopeId === delivery.subOrder.storeId,
+      );
+    if (!isStoreMember) throw new ForbiddenException('Accès non autorisé à cette course');
+    if (delivery.status !== 'AWAITING_ASSIGNMENT' || delivery.agentId) {
+      return delivery;
+    }
+
+    return this.autoAssignFromPool(deliveryId);
   }
 
   /**
@@ -292,7 +418,13 @@ export class DeliveryService {
     if (!delivery) throw new NotFoundException('Course introuvable');
 
     const availableAgents = await this.prisma.deliveryAgent.findMany({
-      where: { affiliation: 'PLATFORM_POOL', status: 'AVAILABLE', currentLat: { not: null } },
+      where: {
+        affiliation: 'PLATFORM_POOL',
+        status: 'AVAILABLE',
+        currentLat: { not: null },
+        currentLng: { not: null },
+        lastPingAt: { gte: new Date(Date.now() - AGENT_LOCATION_MAX_AGE_MS) },
+      },
     });
 
     if (availableAgents.length === 0) {
@@ -311,12 +443,21 @@ export class DeliveryService {
 
   private async assignAgent(deliveryId: string, agentId: string) {
     return this.prisma.$transaction(async (tx) => {
-      const delivery = await tx.delivery.update({
-        where: { id: deliveryId },
+      const availableAgent = await tx.deliveryAgent.updateMany({
+        where: { id: agentId, status: 'AVAILABLE' },
+        data: { status: 'BUSY' },
+      });
+      if (availableAgent.count !== 1) {
+        throw new BadRequestException('Ce livreur vient d’être attribué à une autre course.');
+      }
+      const updatedDelivery = await tx.delivery.updateMany({
+        where: { id: deliveryId, agentId: null, status: 'AWAITING_ASSIGNMENT' },
         data: { agentId, status: 'ASSIGNED', assignedAt: new Date() },
       });
-      await tx.deliveryAgent.update({ where: { id: agentId }, data: { status: 'BUSY' } });
-      return delivery;
+      if (updatedDelivery.count !== 1) {
+        throw new BadRequestException('Cette course a déjà été attribuée ou a commencé.');
+      }
+      return tx.delivery.findUniqueOrThrow({ where: { id: deliveryId } });
     });
   }
 
@@ -603,6 +744,11 @@ export class DeliveryService {
 
     // Déblocage du cycle financier : crédit vendeur (LOCKED, 48h) + commission plateforme (AVAILABLE)
     await this.wallets.creditOrderFundsOnDelivery(delivery.subOrderId, deliveredAt);
+    await this.wallets.creditDeliveryAgentFunds(
+      delivery.agentId!,
+      deliveryId,
+      Number(delivery.negotiatedFeeUsd ?? delivery.estimatedFee),
+    );
 
     this.tracking.emitStatusChange(deliveryId, 'DELIVERED');
 

@@ -275,6 +275,10 @@ export class OrdersService {
           total,
           deliveryAddressId: address?.id ?? null,
           deliveryOptionCode,
+          vendorMayChooseAgent:
+            !onlyDigital &&
+            deliveryOptionCode === 'EXPRESS_MOTO' &&
+            Boolean(dto.vendorMayChooseAgent),
           subOrders: {
             create: subOrdersData.map((so) => ({
               storeId: so.storeId,
@@ -293,9 +297,23 @@ export class OrdersService {
       });
 
       for (const item of cart.items) {
-        await tx.productVariant.update({
+        const variant = await tx.productVariant.update({
           where: { id: item.productVariantId },
           data: { stockQty: { decrement: item.quantity } },
+          select: { stockQty: true },
+        });
+        await tx.productStockMovement.create({
+          data: {
+            productId: item.variant.productId,
+            variantId: item.productVariantId,
+            actorUserId: user.id,
+            movementType: 'ORDER_RESERVED',
+            quantityDelta: -item.quantity,
+            quantityBefore: variant.stockQty + item.quantity,
+            quantityAfter: variant.stockQty,
+            referenceId: created.id,
+            note: `Stock réservé pour la commande ${created.orderNumber}`,
+          },
         });
       }
 

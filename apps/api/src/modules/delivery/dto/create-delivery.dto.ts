@@ -15,8 +15,8 @@ export class CreateDeliveryDto {
   pickupLng: number;
 
   @IsOptional()
-  @IsIn(['pool', 'vendor_dedicated'])
-  mode?: 'pool' | 'vendor_dedicated';
+  @IsIn(['pool', 'vendor_dedicated', 'vendor_choose'])
+  mode?: 'pool' | 'vendor_dedicated' | 'vendor_choose';
 
   @IsOptional()
   @IsUUID()

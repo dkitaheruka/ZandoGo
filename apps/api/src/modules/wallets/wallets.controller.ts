@@ -24,6 +24,16 @@ export class WalletsController {
     return this.wallets.getMyWallets(user, storeId);
   }
 
+  @UseGuards(RolesGuard)
+  @Roles(RoleName.DELIVERY_AGENT)
+  @Get('agent/mine')
+  getMyDeliveryAgentWallet(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('page') page?: string,
+  ) {
+    return this.wallets.getMyDeliveryAgentWallet(user, page === undefined ? 1 : Number(page));
+  }
+
   @Get(':walletId/ledger')
   getLedger(@CurrentUser() user: AuthenticatedUser, @Param('walletId') walletId: string) {
     return this.wallets.getWalletLedger(user, walletId);

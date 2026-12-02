@@ -237,6 +237,23 @@ export interface DeliveryJob {
   };
 }
 
+export interface DeliveryAgentWallet {
+  walletId: string;
+  currency: Currency;
+  page: number;
+  availableBalance: number;
+  hasMore: boolean;
+  transactions: {
+    id: string;
+    type: 'CREDIT' | 'DEBIT';
+    amount: string | number;
+    referenceType: string;
+    referenceId: string;
+    status: string;
+    createdAt: string;
+  }[];
+}
+
 export type OrderStatus =
   | 'PENDING_PAYMENT'
   | 'PAID'
@@ -432,7 +449,7 @@ export interface PayoutRequestRecord {
   amountUsd: number;
   method: string;
   destination: string;
-  status: 'REQUESTED' | 'PAID' | 'REJECTED';
+  status: 'REQUESTED' | 'APPROVED' | 'PAID' | 'REJECTED';
   createdAt: string;
 }
 

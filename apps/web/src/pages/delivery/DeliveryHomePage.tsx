@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth-context';
 import { DeliveryCard } from '../../components/DeliveryCard';
-import type { AgentProfile, DeliveryJob } from '../../lib/types';
+import type { AgentProfile, DeliveryAgentWallet, DeliveryJob } from '../../lib/types';
 
 const POLL_INTERVAL_MS = 15_000;
 const LOCATION_INTERVAL_MS = 20_000;
@@ -125,6 +125,9 @@ function Dashboard({ profile, onProfileChanged }: { profile: AgentProfile; onPro
   const [loading, setLoading] = useState(true);
   const [toggling, setToggling] = useState(false);
   const [geoError, setGeoError] = useState<string | null>(null);
+  const [wallet, setWallet] = useState<DeliveryAgentWallet | null>(null);
+  const [walletPage, setWalletPage] = useState(1);
+  const [walletError, setWalletError] = useState<string | null>(null);
 
   const loadJobs = useCallback(() => {
     api
@@ -133,8 +136,19 @@ function Dashboard({ profile, onProfileChanged }: { profile: AgentProfile; onPro
       .finally(() => setLoading(false));
   }, []);
 
+  const loadWallet = useCallback(() => {
+    api
+      .get<DeliveryAgentWallet>(`/wallets/agent/mine?page=${walletPage}`)
+      .then(({ data }) => {
+        setWallet(data);
+        setWalletError(null);
+      })
+      .catch(() => setWalletError('Impossible de charger l’historique de votre portefeuille.'))
+  }, [walletPage]);
+
   function refreshAll() {
     loadJobs();
+    loadWallet();
     onProfileChanged();
   }
 
@@ -142,12 +156,14 @@ function Dashboard({ profile, onProfileChanged }: { profile: AgentProfile; onPro
   // qui lui est assignée apparaît donc via ce rafraîchissement périodique.
   useEffect(() => {
     loadJobs();
+    loadWallet();
     const timer = window.setInterval(() => {
       loadJobs();
+      loadWallet();
       onProfileChanged();
     }, POLL_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [loadJobs, onProfileChanged]);
+  }, [loadJobs, loadWallet, onProfileChanged]);
 
   // Un livreur disponible doit être localisable, sinon l'assignation
   // automatique ne peut jamais le choisir (elle ne retient que les positions connues).
@@ -210,6 +226,63 @@ function Dashboard({ profile, onProfileChanged }: { profile: AgentProfile; onPro
       </div>
 
       {geoError && <p className="mt-3 text-sm text-wax">{geoError}</p>}
+
+      <section className="mt-6 rounded-card border border-encre/10 bg-white p-5 shadow-xs">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className="text-sm text-encre/55">Solde disponible</p>
+            <p className="mt-1 font-display text-2xl font-bold text-seve">
+              ${Number(wallet?.availableBalance ?? 0).toFixed(2)} {wallet?.currency ?? 'USD'}
+            </p>
+          </div>
+          <p className="text-xs text-encre/55">Les frais convenus sont crédités après confirmation de livraison.</p>
+        </div>
+        <h2 className="mt-5 border-t border-encre/10 pt-4 font-display text-lg font-semibold">Historique des transactions</h2>
+        {walletError ? (
+          <p className="mt-3 text-sm text-wax" role="alert">{walletError}</p>
+        ) : wallet?.transactions.length ? (
+          <div className="mt-3 divide-y divide-encre/10">
+            {wallet.transactions.map((transaction) => (
+              <div key={transaction.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+                <div>
+                  <p className="font-medium text-nuit">
+                    {transaction.referenceType === 'DELIVERY_FEE' ? 'Gain de livraison' : transaction.referenceType}
+                  </p>
+                  <p className="text-xs text-encre/55">
+                    {new Date(transaction.createdAt).toLocaleString('fr-FR')} · {transaction.status}
+                  </p>
+                </div>
+                <span className={`font-display font-bold tabular-nums ${transaction.type === 'CREDIT' ? 'text-seve' : 'text-wax'}`}>
+                  {transaction.type === 'CREDIT' ? '+' : '−'}${Number(transaction.amount).toFixed(2)}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-3 text-sm text-encre/55">Aucune transaction pour le moment.</p>
+        )}
+        {wallet && (wallet.page > 1 || wallet.hasMore) && (
+          <div className="mt-3 flex items-center justify-between border-t border-encre/10 pt-3">
+            <button
+              type="button"
+              onClick={() => setWalletPage((page) => Math.max(1, page - 1))}
+              disabled={wallet.page <= 1}
+              className="min-h-10 rounded-card border border-encre/15 px-3 text-sm disabled:opacity-40"
+            >
+              Précédent
+            </button>
+            <span className="text-xs text-encre/55">Page {wallet.page}</span>
+            <button
+              type="button"
+              onClick={() => setWalletPage((page) => page + 1)}
+              disabled={!wallet.hasMore}
+              className="min-h-10 rounded-card border border-encre/15 px-3 text-sm disabled:opacity-40"
+            >
+              Suivant
+            </button>
+          </div>
+        )}
+      </section>
 
       <h2 className="mt-10 font-display text-2xl font-semibold">Courses en cours</h2>
       {loading ? (

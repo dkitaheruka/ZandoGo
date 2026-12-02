@@ -1,4 +1,4 @@
-import { useEffect, useState, type ChangeEvent } from 'react';
+import { Fragment, useEffect, useState, type ChangeEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   Package,
@@ -16,6 +16,7 @@ import {
   ChevronLeft,
   ChevronRight,
   X,
+  Clock,
 } from 'lucide-react';
 import { VendorLayout } from '../../components/vendor/VendorLayout';
 import { api, isRealApiMode } from '../../lib/api';
@@ -35,6 +36,24 @@ interface EditableImage {
   altText: string;
 }
 
+interface StockMovement {
+  id: string;
+  movementType: string;
+  quantityDelta: number;
+  quantityBefore: number;
+  quantityAfter: number;
+  createdAt: string;
+  variant?: { sku?: string | null; attributes?: Record<string, unknown> | null };
+}
+
+interface ProductHistory {
+  movements: StockMovement[];
+  page: number;
+  hasMore: boolean;
+  loading: boolean;
+  error?: string;
+}
+
 function extractProductImageKey(url: string): string | null {
   const localMatch = /^\/api\/uploads\/local\/public\/(products\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(?:jpg|png|webp))$/i.exec(
     url.trim(),
@@ -52,6 +71,8 @@ export function StoreProductsPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [stockNotice, setStockNotice] = useState<string | null>(null);
+  const [stockError, setStockError] = useState<string | null>(null);
+  const [stockHistory, setStockHistory] = useState<Record<string, ProductHistory>>({});
 
   // Edit existing product (photos, <=10s video, title, description, price)
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -307,6 +328,7 @@ export function StoreProductsPage() {
     const currentQty = product.stockQty ?? 10;
     const nextQty = Math.max(0, currentQty + delta);
     setBusyId(product.id);
+    setStockError(null);
     try {
       await api.patch(`/vendors/stores/${storeId}/products/${product.id}/stock`, {
         stockQty: nextQty,
@@ -314,16 +336,92 @@ export function StoreProductsPage() {
       setProducts((current) =>
         current.map((item) => (item.id === product.id ? { ...item, stockQty: nextQty } : item)),
       );
+      setStockHistory((history) => {
+        const next = { ...history };
+        delete next[product.id];
+        return next;
+      });
       setStockNotice(`Stock mis à jour pour "${product.title}" : ${nextQty} unités.`);
       setTimeout(() => setStockNotice(null), 3500);
-    } catch {
-      setProducts((current) =>
-        current.map((item) => (item.id === product.id ? { ...item, stockQty: nextQty } : item)),
+    } catch (err: any) {
+      setStockError(
+        err?.response?.data?.message || `Impossible de mettre à jour le stock de « ${product.title} ».`,
       );
-      setStockNotice(`Stock ajusté à ${nextQty}.`);
-      setTimeout(() => setStockNotice(null), 3500);
     } finally {
       setBusyId(null);
+    }
+  }
+
+  async function toggleStockHistory(product: Product) {
+    const current = stockHistory[product.id];
+    if (current) {
+      setStockHistory((state) => {
+        const next = { ...state };
+        delete next[product.id];
+        return next;
+      });
+      return;
+    }
+
+    setStockHistory((state) => ({
+      ...state,
+      [product.id]: { movements: [], page: 1, hasMore: false, loading: true },
+    }));
+    try {
+      const { data } = await api.get<{
+        movements: StockMovement[];
+        page: number;
+        hasMore: boolean;
+      }>(`/vendors/stores/${storeId}/products/${product.id}/history?page=1`);
+      setStockHistory((state) => ({
+        ...state,
+        [product.id]: { ...data, loading: false },
+      }));
+    } catch (err: any) {
+      setStockHistory((state) => ({
+        ...state,
+        [product.id]: {
+          movements: [],
+          page: 1,
+          hasMore: false,
+          loading: false,
+          error: err?.response?.data?.message || 'Impossible de charger l’historique de stock.',
+        },
+      }));
+    }
+  }
+
+  async function loadMoreStockHistory(product: Product) {
+    const current = stockHistory[product.id];
+    if (!current || current.loading || !current.hasMore) return;
+    const nextPage = current.page + 1;
+    setStockHistory((state) => ({
+      ...state,
+      [product.id]: { ...current, loading: true, error: undefined },
+    }));
+    try {
+      const { data } = await api.get<{
+        movements: StockMovement[];
+        page: number;
+        hasMore: boolean;
+      }>(`/vendors/stores/${storeId}/products/${product.id}/history?page=${nextPage}`);
+      setStockHistory((state) => ({
+        ...state,
+        [product.id]: {
+          ...data,
+          movements: [...current.movements, ...data.movements],
+          loading: false,
+        },
+      }));
+    } catch (err: any) {
+      setStockHistory((state) => ({
+        ...state,
+        [product.id]: {
+          ...current,
+          loading: false,
+          error: err?.response?.data?.message || 'Impossible de charger la suite de l’historique.',
+        },
+      }));
     }
   }
 
@@ -379,6 +477,12 @@ export function StoreProductsPage() {
           </div>
         )}
 
+        {stockError && (
+          <div className="p-3.5 rounded-card bg-wax/10 border border-wax/25 text-xs font-medium text-wax" role="alert">
+            {stockError}
+          </div>
+        )}
+
         {error && (
           <div className="rounded-card bg-wax/10 border border-wax/20 p-4 text-xs text-wax flex items-center justify-between">
             <span>{error}</span>
@@ -415,7 +519,8 @@ export function StoreProductsPage() {
                   const isLow = isPhysical && stock <= (product.lowStockThreshold || 5);
 
                   return (
-                    <tr key={product.id} className="hover:bg-brume/30 transition-colors">
+                    <Fragment key={product.id}>
+                    <tr className="hover:bg-brume/30 transition-colors">
                       <td className="px-5 py-4">
                         <div className="flex items-center gap-3">
                           {product.images[0] && (
@@ -558,6 +663,14 @@ export function StoreProductsPage() {
                           </button>
                           <button
                             type="button"
+                            onClick={() => toggleStockHistory(product)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-card border border-encre/15 hover:border-seve text-nuit font-display font-semibold text-[11px] transition"
+                          >
+                            <Clock className="w-3 h-3 text-seve" />
+                            <span>{stockHistory[product.id] ? 'Masquer mouvements' : 'Mouvements'}</span>
+                          </button>
+                          <button
+                            type="button"
                             disabled={busyId === product.id}
                             onClick={() => toggleStatus(product)}
                             className="font-medium text-xs text-encre/70 hover:text-seve underline underline-offset-4 disabled:opacity-50"
@@ -571,6 +684,49 @@ export function StoreProductsPage() {
                         </div>
                       </td>
                     </tr>
+                    {stockHistory[product.id] && (
+                      <tr>
+                        <td colSpan={6} className="bg-brume/40 px-5 py-4">
+                          <h3 className="font-display font-semibold text-nuit">Historique du stock · {product.title}</h3>
+                          {stockHistory[product.id].loading && stockHistory[product.id].movements.length === 0 ? (
+                            <p className="mt-2 text-xs text-encre/55">Chargement de l’historique…</p>
+                          ) : stockHistory[product.id].error ? (
+                            <p className="mt-2 text-xs text-wax" role="alert">{stockHistory[product.id].error}</p>
+                          ) : stockHistory[product.id].movements.length ? (
+                            <>
+                              <div className="mt-2 space-y-2">
+                                {stockHistory[product.id].movements.map((movement) => (
+                                  <div key={movement.id} className="flex flex-wrap items-center justify-between gap-2 rounded-card bg-white px-3 py-2 text-xs">
+                                    <span className="font-medium text-nuit">
+                                      {movement.movementType.replace(/_/g, ' ')}
+                                      {movement.variant?.sku ? ` · ${movement.variant.sku}` : ''}
+                                    </span>
+                                    <span className="text-encre/70">
+                                      {movement.quantityBefore} → {movement.quantityAfter}
+                                      {' '}({movement.quantityDelta > 0 ? '+' : ''}{movement.quantityDelta})
+                                    </span>
+                                    <time className="text-encre/50">{new Date(movement.createdAt).toLocaleString('fr-FR')}</time>
+                                  </div>
+                                ))}
+                              </div>
+                              {stockHistory[product.id].hasMore && (
+                                <button
+                                  type="button"
+                                  disabled={stockHistory[product.id].loading}
+                                  onClick={() => loadMoreStockHistory(product)}
+                                  className="mt-3 min-h-10 rounded-card border border-encre/15 bg-white px-3 text-xs font-semibold disabled:opacity-50"
+                                >
+                                  {stockHistory[product.id].loading ? 'Chargement…' : 'Afficher plus'}
+                                </button>
+                              )}
+                            </>
+                          ) : (
+                            <p className="mt-2 text-xs text-encre/55">Aucun mouvement enregistré.</p>
+                          )}
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
                   );
                 })}
               </tbody>

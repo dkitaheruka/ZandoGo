@@ -208,46 +208,65 @@ export class CatalogService {
 
     const basePriceCdf = await this.resolveCdfPrice(dto.basePriceUsd, dto.basePriceCdf);
 
-    const product = await this.prisma.product.create({
-      data: {
-        storeId,
-        categoryId: dto.categoryId,
-        title: dto.title,
-        slug: dto.slug,
-        description: dto.description,
-        productType: requestedType,
-        pricingUnit: dto.pricingUnit ?? 'UNIT',
-        audience: dto.audience ?? 'BOTH',
-        minOrderQty: dto.minOrderQty ?? 1,
-        lowStockThreshold: dto.lowStockThreshold ?? 5,
-        priceTiers: dto.priceTiers ? (dto.priceTiers as any) : undefined,
-        digitalFileUrl,
-        digitalFileName: dto.digitalFileName,
-        digitalFileSize: dto.digitalFileSize,
-        serviceDuration: dto.serviceDuration,
-        fulfillmentDetails: dto.fulfillmentDetails,
-        basePriceUsd: dto.basePriceUsd,
-        basePriceCdf,
-        videoUrl,
-        videoDurationSec: videoUrl ? (dto.videoDurationSec ?? 10) : undefined,
-        status: dto.status === 'DRAFT' ? ProductStatus.DRAFT : ProductStatus.ACTIVE,
-        variants: {
-          create: dto.variants.map((v) => ({
-            sku: v.sku,
-            attributes: v.attributes,
-            priceOverride: v.priceOverride,
-            stockQty: v.stockQty,
-          })),
+    const product = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.product.create({
+        data: {
+          storeId,
+          categoryId: dto.categoryId,
+          title: dto.title,
+          slug: dto.slug,
+          description: dto.description,
+          productType: requestedType,
+          pricingUnit: dto.pricingUnit ?? 'UNIT',
+          audience: dto.audience ?? 'BOTH',
+          minOrderQty: dto.minOrderQty ?? 1,
+          lowStockThreshold: dto.lowStockThreshold ?? 5,
+          priceTiers: dto.priceTiers ? (dto.priceTiers as any) : undefined,
+          digitalFileUrl,
+          digitalFileName: dto.digitalFileName,
+          digitalFileSize: dto.digitalFileSize,
+          serviceDuration: dto.serviceDuration,
+          fulfillmentDetails: dto.fulfillmentDetails,
+          basePriceUsd: dto.basePriceUsd,
+          basePriceCdf,
+          videoUrl,
+          videoDurationSec: videoUrl ? (dto.videoDurationSec ?? 10) : undefined,
+          status: dto.status === 'DRAFT' ? ProductStatus.DRAFT : ProductStatus.ACTIVE,
+          variants: {
+            create: dto.variants.map((v) => ({
+              sku: v.sku,
+              attributes: v.attributes,
+              priceOverride: v.priceOverride,
+              stockQty: v.stockQty,
+            })),
+          },
+          images: {
+            create: imageKeys.map((key, position) => ({
+              url: this.uploads.publicUrlFor(key),
+              position,
+              altText: dto.imageAltTexts?.[position]?.trim() || undefined,
+            })),
+          },
         },
-        images: {
-          create: imageKeys.map((key, position) => ({
-            url: this.uploads.publicUrlFor(key),
-            position,
-            altText: dto.imageAltTexts?.[position]?.trim() || undefined,
+        include: { variants: true, images: { orderBy: { position: 'asc' } } },
+      });
+
+      if (created.variants.length > 0) {
+        await tx.productStockMovement.createMany({
+          data: created.variants.map((variant) => ({
+            productId: created.id,
+            variantId: variant.id,
+            actorUserId: user.id,
+            movementType: 'INITIAL_STOCK',
+            quantityDelta: variant.stockQty,
+            quantityBefore: 0,
+            quantityAfter: variant.stockQty,
+            note: 'Stock initial à la création du produit',
           })),
-        },
-      },
-      include: { variants: true, images: { orderBy: { position: 'asc' } } },
+        });
+      }
+
+      return created;
     });
 
     await this.audit.log({

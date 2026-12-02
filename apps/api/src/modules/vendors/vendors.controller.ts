@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { IsBoolean, IsIn, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 import { RoleName } from '@prisma/client';
 import { AuthenticatedUser, CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -207,6 +207,23 @@ export class VendorsController {
     @Param('storeId') storeId: string,
   ) {
     return this.catalog.listStoreProducts(user, storeId);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleName.VENDOR_OWNER, RoleName.VENDOR_STAFF, RoleName.ADMIN, RoleName.SUPER_ADMIN)
+  @Get(':storeId/products/:productId/history')
+  getProductStockHistory(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('storeId') storeId: string,
+    @Param('productId') productId: string,
+    @Query('page') page?: string,
+  ) {
+    return this.vendors.getProductStockHistory(
+      user,
+      storeId,
+      productId,
+      page === undefined ? 1 : Number(page),
+    );
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

@@ -73,6 +73,7 @@ export function CheckoutPage() {
 
   const [deliveryOptions, setDeliveryOptions] = useState<any[]>([]);
   const [selectedDeliveryId, setSelectedDeliveryId] = useState<string>('del-opt-express');
+  const [vendorMayChooseAgent, setVendorMayChooseAgent] = useState(false);
 
   // Post-payment metadata (Opérateur Mobile Money / Carte, USSD, SMS Africa's Talking, Instant Digital Downloads)
   const [paymentRef, setPaymentRef] = useState<string | null>(null);
@@ -219,6 +220,8 @@ export function CheckoutPage() {
         deliveryAddressId: onlyDigitalInCart ? undefined : addressId,
         currency,
         deliveryOptionId: onlyDigitalInCart ? undefined : selectedDeliveryId,
+        vendorMayChooseAgent:
+          !onlyDigitalInCart && selectedDeliveryId === 'EXPRESS_MOTO' && vendorMayChooseAgent,
       });
       setOrderId(data.orderId || data.id);
       setOrderNumber(data.orderNumber || null);
@@ -826,7 +829,10 @@ export function CheckoutPage() {
                         type="radio"
                         name="deliveryMethod"
                         checked={selectedDeliveryId === del.id}
-                        onChange={() => setSelectedDeliveryId(del.id)}
+                        onChange={() => {
+                          setSelectedDeliveryId(del.id);
+                          if (del.id !== 'EXPRESS_MOTO') setVendorMayChooseAgent(false);
+                        }}
                         className="mt-1 accent-seve"
                       />
                       <div className="flex-1 text-sm">
@@ -849,6 +855,24 @@ export function CheckoutPage() {
                     </label>
                   ))}
                 </div>
+                {selectedDeliveryId === 'EXPRESS_MOTO' && (
+                  <label className="mt-3 flex items-start gap-3 rounded-card border border-encre/15 bg-white p-4 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={vendorMayChooseAgent}
+                      onChange={(event) => setVendorMayChooseAgent(event.target.checked)}
+                      className="mt-1 h-4 w-4 accent-seve"
+                    />
+                    <span>
+                      <strong className="block font-display text-nuit">
+                        Autoriser le vendeur à choisir le livreur
+                      </strong>
+                      <span className="mt-1 block text-xs text-encre/65">
+                        La boutique pourra sélectionner un coursier disponible parmi les plus proches de son point de retrait.
+                      </span>
+                    </span>
+                  </label>
+                )}
               </div>
             </>
           )}

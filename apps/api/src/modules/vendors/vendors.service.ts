@@ -736,6 +736,7 @@ export class VendorsService {
             variant: { include: { product: { select: { title: true, productType: true } } } },
           },
         },
+        delivery: { select: { id: true, status: true, agentId: true } },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -771,6 +772,7 @@ export class VendorsService {
         currency: ord.currency,
         createdAt: so.createdAt.toISOString(),
         deliveryOption: {
+          code: ord.deliveryOptionCode,
           name:
             ord.deliveryOptionCode === 'PARTNER_LOGISTICS'
               ? 'Transporteur Partenaire Interurbain'
@@ -780,6 +782,8 @@ export class VendorsService {
               ? 'Téléchargement numérique instantané'
               : 'Coursier Express Moto',
         },
+        vendorMayChooseAgent: ord.vendorMayChooseAgent,
+        delivery: so.delivery,
         hasDigitalItems,
         autoFulfilled: allDigital && isPaid,
         items: so.items.map((it) => ({
@@ -854,15 +858,28 @@ export class VendorsService {
 
     const cleanStock = Math.max(0, Math.round(stockQty));
     await this.prisma.$transaction(async (tx) => {
-      if (product.variants.length > 0) {
-        await tx.productVariant.update({
-          where: { id: product.variants[0].id },
-          data: { stockQty: cleanStock },
+      for (const variant of product.variants) {
+        const current = await tx.productVariant.findUniqueOrThrow({
+          where: { id: variant.id },
+          select: { stockQty: true },
         });
-        for (const extra of product.variants.slice(1)) {
-          await tx.productVariant.update({
-            where: { id: extra.id },
-            data: { stockQty: cleanStock },
+        const updated = await tx.productVariant.update({
+          where: { id: variant.id },
+          data: { stockQty: cleanStock },
+          select: { stockQty: true },
+        });
+        if (updated.stockQty !== current.stockQty) {
+          await tx.productStockMovement.create({
+            data: {
+              productId,
+              variantId: variant.id,
+              actorUserId: user.id,
+              movementType: 'MANUAL_ADJUSTMENT',
+              quantityDelta: updated.stockQty - current.stockQty,
+              quantityBefore: current.stockQty,
+              quantityAfter: updated.stockQty,
+              note: 'Ajustement manuel du stock par la boutique',
+            },
           });
         }
       }
@@ -880,6 +897,44 @@ export class VendorsService {
     });
 
     return { productId, stockQty: cleanStock };
+  }
+
+  async getProductStockHistory(
+    user: AuthenticatedUser,
+    storeId: string,
+    productId: string,
+    page = 1,
+  ) {
+    if (!Number.isInteger(page) || page < 1) {
+      throw new BadRequestException('La page d’historique doit être un entier positif.');
+    }
+    await this.assertStoreAccess(user, storeId, false);
+    const product = await this.prisma.product.findFirst({
+      where: { id: productId, storeId },
+      include: { variants: { select: { id: true, sku: true, attributes: true } } },
+    });
+    if (!product) throw new NotFoundException('Produit introuvable dans cette boutique');
+
+    const variantIds = product.variants.map((variant) => variant.id);
+    const rows = variantIds.length
+      ? await this.prisma.productStockMovement.findMany({
+          where: { productId, variantId: { in: variantIds } },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          skip: (page - 1) * 50,
+          take: 51,
+        })
+      : [];
+    const variants = new Map(product.variants.map((variant) => [variant.id, variant]));
+    return {
+      productId,
+      productTitle: product.title,
+      page,
+      hasMore: rows.length > 50,
+      movements: rows.slice(0, 50).map((movement) => ({
+        ...movement,
+        variant: variants.get(movement.variantId),
+      })),
+    };
   }
 
   async listStoreStaff(user: AuthenticatedUser, storeId: string) {

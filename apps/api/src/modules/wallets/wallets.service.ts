@@ -85,6 +85,45 @@ export class WalletsService {
     return this.creditSubOrderIdempotent(subOrderId, deliveredAt);
   }
 
+  async creditDeliveryAgentFunds(agentId: string, deliveryId: string, amount: number) {
+    if (!Number.isFinite(amount) || amount <= 0) return null;
+
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.walletTransaction.findFirst({
+        where: { referenceType: 'DELIVERY_FEE', referenceId: deliveryId },
+      });
+      if (existing) return existing;
+
+      const wallet = await tx.wallet.upsert({
+        where: {
+          ownerType_ownerId_currency: {
+            ownerType: 'DELIVERY_AGENT',
+            ownerId: agentId,
+            currency: Currency.USD,
+          },
+        },
+        update: {},
+        create: {
+          ownerType: 'DELIVERY_AGENT',
+          ownerId: agentId,
+          currency: Currency.USD,
+          balance: 0,
+        },
+      });
+
+      return this.writeLedgerEntry(
+        tx,
+        wallet.id,
+        'CREDIT',
+        Number(amount.toFixed(2)),
+        'DELIVERY_FEE',
+        deliveryId,
+        'AVAILABLE',
+        null,
+      );
+    });
+  }
+
   private async creditSubOrderIdempotent(subOrderId: string, anchorDate: Date) {
     const existing = await this.prisma.walletTransaction.findFirst({
       where: { referenceType: 'ORDER_PAYOUT', referenceId: subOrderId },
@@ -444,14 +483,76 @@ export class WalletsService {
     });
   }
 
+  async getMyDeliveryAgentWallet(user: AuthenticatedUser, page = 1) {
+    if (!Number.isInteger(page) || page < 1) {
+      throw new BadRequestException('La page d’historique doit être un entier positif.');
+    }
+    const agent = await this.prisma.deliveryAgent.findUnique({ where: { userId: user.id } });
+    if (!agent) throw new NotFoundException('Profil livreur introuvable');
+
+    const wallet = await this.prisma.wallet.upsert({
+      where: {
+        ownerType_ownerId_currency: {
+          ownerType: 'DELIVERY_AGENT',
+          ownerId: agent.id,
+          currency: Currency.USD,
+        },
+      },
+      update: {},
+      create: {
+        ownerType: 'DELIVERY_AGENT',
+        ownerId: agent.id,
+        currency: Currency.USD,
+        balance: 0,
+      },
+    });
+    const [credits, debits, transactions] = await Promise.all([
+      this.prisma.walletTransaction.aggregate({
+        where: { walletId: wallet.id, type: 'CREDIT', status: 'AVAILABLE' },
+        _sum: { amount: true },
+      }),
+      this.prisma.walletTransaction.aggregate({
+        where: { walletId: wallet.id, type: 'DEBIT', status: 'AVAILABLE' },
+        _sum: { amount: true },
+      }),
+      this.prisma.walletTransaction.findMany({
+        where: { walletId: wallet.id },
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * 50,
+        take: 51,
+      }),
+    ]);
+
+    return {
+      walletId: wallet.id,
+      currency: wallet.currency,
+      page,
+      availableBalance: Number(
+        (Number(credits._sum.amount ?? 0) - Number(debits._sum.amount ?? 0)).toFixed(2),
+      ),
+      hasMore: transactions.length > 50,
+      transactions: transactions.slice(0, 50),
+    };
+  }
+
   private async assertOwnership(user: AuthenticatedUser, walletId: string) {
     const wallet = await this.prisma.wallet.findUnique({ where: { id: walletId } });
     if (!wallet) throw new NotFoundException('Wallet introuvable');
     if (wallet.ownerType === 'VENDOR') {
       const store = await this.prisma.vendorStore.findUnique({ where: { id: wallet.ownerId } });
-      if (!store || store.ownerId !== user.id) {
+      const isStaff = user.roles.some(
+        (role) => role.role === RoleName.VENDOR_STAFF && role.scopeId === wallet.ownerId,
+      );
+      if (!store || (store.ownerId !== user.id && !isStaff)) {
         throw new ForbiddenException("Ce wallet ne vous appartient pas");
       }
+    } else if (wallet.ownerType === 'DELIVERY_AGENT') {
+      const agent = await this.prisma.deliveryAgent.findUnique({ where: { id: wallet.ownerId } });
+      if (!agent || agent.userId !== user.id) {
+        throw new ForbiddenException("Ce wallet ne vous appartient pas");
+      }
+    } else if (!user.roles.some((role) => role.role === RoleName.ADMIN || role.role === RoleName.SUPER_ADMIN)) {
+      throw new ForbiddenException("Ce wallet ne vous appartient pas");
     }
     return wallet;
   }

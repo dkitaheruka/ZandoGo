@@ -12,6 +12,9 @@ import {
   Lock,
   AlertTriangle,
   Zap,
+  MapPin,
+  LocateFixed,
+  UserRound,
 } from 'lucide-react';
 import { VendorLayout } from '../../components/vendor/VendorLayout';
 import { PaymentOperatorStrip, detectOperatorFromPhone, OPERATOR_META } from '../../components/PaymentOperatorLogos';
@@ -33,7 +36,9 @@ interface VendorOrderRow {
   total: number;
   currency: string;
   createdAt: string;
-  deliveryOption?: { name: string };
+  deliveryOption?: { code?: string; name: string };
+  vendorMayChooseAgent?: boolean;
+  delivery?: { id: string; status: string; agentId?: string | null } | null;
   hasDigitalItems?: boolean;
   autoFulfilled?: boolean;
   items: { id: string; quantity?: number; productTitle?: string; unitPrice?: number; productType?: string }[];
@@ -93,6 +98,10 @@ export function VendorOrdersPage() {
         : 'Colis marqué comme expédié au transporteur.',
     );
     setTimeout(() => setNotice(null), 3500);
+  }
+
+  async function markAsShipped(subOrderId: string) {
+    await updateSubOrderStatus(subOrderId, 'SHIPPED');
   }
 
   async function handleRequestPayout(e: FormEvent) {
@@ -365,6 +374,7 @@ export function VendorOrdersPage() {
                                 </span>
                               );
                             }
+
                             const releaseIso =
                               ord.escrowReleaseAt ||
                               (ord.paidAt
@@ -441,16 +451,14 @@ export function VendorOrdersPage() {
                           </button>
                         )}
 
-                        {(ord.status === 'PROCESSING' || ord.status === 'PENDING') && ord.isPaid && (
-                          <button
-                            type="button"
-                            onClick={() => updateSubOrderStatus(ord.id, 'SHIPPED')}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-card bg-seve hover:bg-seve/90 text-brume text-xs font-display font-bold transition"
-                          >
-                            <Truck className="w-3.5 h-3.5" />
-                            <span>Remettre au livreur</span>
-                          </button>
-                        )}
+                        {(ord.status === 'PROCESSING' || ord.status === 'PENDING') &&
+                          ord.isPaid &&
+                          ord.deliveryOption?.code === 'EXPRESS_MOTO' && (
+                            <DeliveryAssignmentPanel
+                              order={ord}
+                              onAssigned={() => markAsShipped(ord.id)}
+                            />
+                          )}
                       </>
                     )}
                   </div>
@@ -463,3 +471,261 @@ export function VendorOrdersPage() {
     </VendorLayout>
   );
 }
+
+                            interface NearbyDeliveryAgent {
+                              id: string;
+                              fullName: string;
+                              vehicleType: string;
+                              distanceKm: number;
+                            }
+
+                            function DeliveryAssignmentPanel({
+                              order,
+                              onAssigned,
+                            }: {
+                              order: VendorOrderRow;
+                              onAssigned: () => Promise<void>;
+                            }) {
+                              const [expanded, setExpanded] = useState(false);
+                              const [pickupLat, setPickupLat] = useState('');
+                              const [pickupLng, setPickupLng] = useState('');
+                              const [deliveryId, setDeliveryId] = useState<string | null>(order.delivery?.id ?? null);
+                              const [agents, setAgents] = useState<NearbyDeliveryAgent[]>([]);
+                              const [loading, setLoading] = useState(false);
+                              const [error, setError] = useState<string | null>(null);
+                              const [notice, setNotice] = useState<string | null>(null);
+
+                              useEffect(() => {
+                                if (!expanded || !deliveryId || !order.vendorMayChooseAgent || order.delivery?.agentId) return;
+                                loadNearbyAgents(deliveryId).catch((err: any) => {
+                                  setError(err?.response?.data?.message || 'Impossible de charger les livreurs proches.');
+                                });
+                              }, [deliveryId, expanded, order.delivery?.agentId, order.vendorMayChooseAgent]);
+
+                              function locatePickup() {
+                                setError(null);
+                                if (!navigator.geolocation) {
+                                  setError('La géolocalisation n’est pas disponible. Saisissez les coordonnées du point de retrait.');
+                                  return;
+                                }
+                                navigator.geolocation.getCurrentPosition(
+                                  ({ coords }) => {
+                                    setPickupLat(String(coords.latitude));
+                                    setPickupLng(String(coords.longitude));
+                                    setError(null);
+                                  },
+                                  () => setError('Position inaccessible. Autorisez le GPS ou saisissez les coordonnées manuellement.'),
+                                  { enableHighAccuracy: true, timeout: 12_000 },
+                                );
+                              }
+
+                              async function loadNearbyAgents(id: string) {
+                                const { data } = await api.get<NearbyDeliveryAgent[]>(`/delivery/deliveries/${id}/nearby-agents`);
+                                setAgents(data);
+                              }
+
+                              async function finishAssignment() {
+                                await onAssigned();
+                                setExpanded(false);
+                              }
+
+                              async function createDelivery() {
+                                const lat = Number(pickupLat);
+                                const lng = Number(pickupLng);
+                                if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+                                  setError('Saisissez des coordonnées GPS valides pour le point de retrait.');
+                                  return;
+                                }
+
+                                setLoading(true);
+                                setError(null);
+                                try {
+                                  const { data } = await api.post<{ id: string; agentId?: string | null }>('/delivery/deliveries', {
+                                    subOrderId: order.id,
+                                    pickupLat: lat,
+                                    pickupLng: lng,
+                                    mode: order.vendorMayChooseAgent ? 'vendor_choose' : 'pool',
+                                  });
+                                  if (order.vendorMayChooseAgent) {
+                                    setDeliveryId(data.id);
+                                    setNotice('Course créée. Choisissez un livreur disponible près du point de retrait.');
+                                  } else if (data.agentId) {
+                                    await finishAssignment();
+                                  } else {
+                                    setDeliveryId(data.id);
+                                    setNotice('Course créée, aucun coursier disponible pour le moment. Relancez la recherche plus tard.');
+                                  }
+                                } catch (err: any) {
+                                  setError(err?.response?.data?.message || 'Impossible de créer la course.');
+                                } finally {
+                                  setLoading(false);
+                                }
+                              }
+
+                              async function assignAgent(agentId: string) {
+                                if (!deliveryId) return;
+                                setLoading(true);
+                                setError(null);
+                                try {
+                                  await api.post(`/delivery/deliveries/${deliveryId}/assign/${agentId}`);
+                                  await finishAssignment();
+                                } catch (err: any) {
+                                  setError(err?.response?.data?.message || 'Ce livreur n’est plus disponible. Actualisez la liste.');
+                                } finally {
+                                  setLoading(false);
+                                }
+                              }
+
+                              async function retryNearestAssignment() {
+                                if (!deliveryId) return;
+                                setLoading(true);
+                                setError(null);
+                                try {
+                                  const { data } = await api.post<{ agentId?: string | null }>(
+                                    `/delivery/deliveries/${deliveryId}/assign-nearest`,
+                                  );
+                                  if (data.agentId) await finishAssignment();
+                                  else setNotice('Aucun coursier disponible pour le moment. Vous pourrez relancer la recherche.');
+                                } catch (err: any) {
+                                  setError(err?.response?.data?.message || 'Impossible de relancer l’assignation automatique.');
+                                } finally {
+                                  setLoading(false);
+                                }
+                              }
+
+                              async function refreshAgents() {
+                                if (!deliveryId) return;
+                                setLoading(true);
+                                setError(null);
+                                try {
+                                  await loadNearbyAgents(deliveryId);
+                                } catch (err: any) {
+                                  setError(err?.response?.data?.message || 'Impossible d’actualiser les livreurs proches.');
+                                } finally {
+                                  setLoading(false);
+                                }
+                              }
+
+                              return (
+                                <div className="relative">
+                                  <button
+                                    type="button"
+                                    onClick={() => setExpanded((open) => !open)}
+                                    className="inline-flex min-h-10 items-center gap-1.5 rounded-card bg-seve px-3 py-2 text-xs font-display font-bold text-brume transition hover:bg-seve/90"
+                                  >
+                                    <Truck className="h-3.5 w-3.5" />
+                                    <span>{order.delivery ? 'Gérer la course' : 'Créer la course'}</span>
+                                  </button>
+                                  {expanded && (
+                                    <div className="mt-3 w-full min-w-[min(22rem,calc(100vw-2rem))] max-w-lg rounded-card border border-encre/10 bg-white p-4 text-left shadow-md sm:absolute sm:right-0 sm:z-20">
+                                      <div className="flex items-start justify-between gap-3">
+                                        <div>
+                                          <h3 className="font-display font-bold text-nuit">Point de retrait</h3>
+                                          <p className="mt-1 text-xs text-encre/60">
+                                            Utilisez le GPS du téléphone ou saisissez les coordonnées de la boutique.
+                                          </p>
+                                        </div>
+                                        <button type="button" onClick={locatePickup} className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-card border border-encre/15 px-2.5 text-xs font-semibold text-nuit">
+                                          <LocateFixed className="h-3.5 w-3.5" />
+                                          Ma position
+                                        </button>
+                                      </div>
+
+                                      {!deliveryId && (
+                                        <div className="mt-3 grid grid-cols-2 gap-2">
+                                          <label className="text-[11px] font-semibold text-encre/70">
+                                            Latitude
+                                            <input
+                                              type="number"
+                                              step="any"
+                                              value={pickupLat}
+                                              onChange={(event) => setPickupLat(event.target.value)}
+                                              className="mt-1 min-h-10 w-full rounded-card border border-encre/15 px-2 text-sm text-nuit"
+                                            />
+                                          </label>
+                                          <label className="text-[11px] font-semibold text-encre/70">
+                                            Longitude
+                                            <input
+                                              type="number"
+                                              step="any"
+                                              value={pickupLng}
+                                              onChange={(event) => setPickupLng(event.target.value)}
+                                              className="mt-1 min-h-10 w-full rounded-card border border-encre/15 px-2 text-sm text-nuit"
+                                            />
+                                          </label>
+                                        </div>
+                                      )}
+
+                                      {order.vendorMayChooseAgent && (
+                                        <p className="mt-3 flex items-start gap-2 rounded-card bg-seve/5 p-2 text-xs text-encre/70">
+                                          <UserRound className="mt-0.5 h-4 w-4 shrink-0 text-seve" />
+                                          Le client a autorisé la boutique à choisir parmi les livreurs disponibles les plus proches.
+                                        </p>
+                                      )}
+
+                                      {notice && <p className="mt-3 text-xs font-medium text-seve">{notice}</p>}
+                                      {error && <p className="mt-3 text-xs text-wax" role="alert">{error}</p>}
+
+                                      {!deliveryId ? (
+                                        <button
+                                          type="button"
+                                          onClick={createDelivery}
+                                          disabled={loading}
+                                          className="mt-3 min-h-11 w-full rounded-card bg-nuit px-4 text-sm font-bold text-brume disabled:opacity-50"
+                                        >
+                                          {loading ? 'Création…' : order.vendorMayChooseAgent ? 'Voir les livreurs proches' : 'Créer et rechercher un livreur'}
+                                        </button>
+                                      ) : order.delivery?.agentId ? (
+                                        <button
+                                          type="button"
+                                          onClick={finishAssignment}
+                                          disabled={loading}
+                                          className="mt-3 min-h-11 w-full rounded-card bg-seve px-4 text-sm font-bold text-brume disabled:opacity-50"
+                                        >
+                                          Confirmer la remise au livreur
+                                        </button>
+                                      ) : order.vendorMayChooseAgent ? (
+                                        <div className="mt-3 space-y-2">
+                                          <div className="flex items-center justify-between gap-2">
+                                            <span className="text-xs font-semibold text-nuit">Livreurs proches</span>
+                                            <button type="button" onClick={refreshAgents} disabled={loading} className="min-h-10 px-2 text-xs font-semibold text-seve disabled:opacity-50">
+                                              Actualiser
+                                            </button>
+                                          </div>
+                                          {agents.length === 0 ? (
+                                            <p className="text-xs text-encre/60">Aucun coursier disponible avec une position récente.</p>
+                                          ) : (
+                                            agents.map((agent) => (
+                                              <button
+                                                key={agent.id}
+                                                type="button"
+                                                disabled={loading}
+                                                onClick={() => assignAgent(agent.id)}
+                                                className="flex min-h-12 w-full items-center justify-between gap-2 rounded-card border border-encre/10 px-3 py-2 text-left hover:border-seve disabled:opacity-50"
+                                              >
+                                                <span className="min-w-0">
+                                                  <span className="block truncate text-xs font-semibold text-nuit">{agent.fullName}</span>
+                                                  <span className="block text-[11px] text-encre/55">{agent.vehicleType}</span>
+                                                </span>
+                                                <span className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-seve">
+                                                  <MapPin className="h-3.5 w-3.5" /> {agent.distanceKm} km
+                                                </span>
+                                              </button>
+                                            ))
+                                          )}
+                                        </div>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={retryNearestAssignment}
+                                          disabled={loading}
+                                          className="mt-3 min-h-11 w-full rounded-card bg-nuit px-4 text-sm font-bold text-brume disabled:opacity-50"
+                                        >
+                                          {loading ? 'Recherche…' : 'Relancer l’assignation automatique'}
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            }

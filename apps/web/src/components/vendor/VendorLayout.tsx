@@ -17,6 +17,8 @@ import {
   BarChart3,
   Users,
   Megaphone,
+  Menu,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../../lib/auth-context';
 import { api } from '../../lib/api';
@@ -39,6 +41,7 @@ export function VendorLayout({
   const [stores, setStores] = useState<VendorStore[]>([]);
   const [pendingNegoCount, setPendingNegoCount] = useState(0);
   const [pendingOrdersCount, setPendingOrdersCount] = useState(0);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   useEffect(() => {
     api
@@ -146,7 +149,7 @@ export function VendorLayout({
   return (
     <div className="min-h-screen flex bg-brume text-encre antialiased font-sans">
       {/* Light Professional Sidebar */}
-      <aside className="w-64 bg-white border-r border-encre/10 flex flex-col shrink-0 sticky top-0 h-screen z-20">
+      <aside className="hidden lg:flex w-64 bg-white border-r border-encre/10 flex-col shrink-0 sticky top-0 h-screen z-20">
         {/* Brand Lockup */}
         <div className="h-16 px-6 border-b border-encre/10 flex items-center justify-between">
           <Link to="/" className="flex items-center gap-2">
@@ -290,14 +293,23 @@ export function VendorLayout({
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Bar */}
-        <header className="h-16 bg-white border-b border-encre/10 px-8 flex items-center justify-between sticky top-0 z-10">
-          <div className="flex items-center gap-3 text-xs text-encre/60 font-medium">
+        <header className="h-14 lg:h-16 bg-white border-b border-encre/10 px-4 lg:px-8 flex items-center justify-between sticky top-0 z-30">
+          <div className="flex items-center gap-2 lg:gap-3 text-[11px] lg:text-xs text-encre/60 font-medium min-w-0">
             <span className="text-nuit font-semibold">Console Fournisseur</span>
-            <span>/</span>
-            <span className="text-encre/80">{resolvedStoreName}</span>
+            <span className="hidden sm:inline">/</span>
+            <span className="hidden sm:inline truncate text-encre/80">{resolvedStoreName}</span>
           </div>
 
-          <div className="flex items-center gap-4 text-xs">
+          <div className="flex items-center gap-2 lg:gap-4 text-xs">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((open) => !open)}
+              aria-label={mobileMenuOpen ? 'Fermer le menu' : 'Ouvrir le menu'}
+              aria-expanded={mobileMenuOpen}
+              className="lg:hidden inline-flex h-10 w-10 items-center justify-center rounded-card border border-encre/15 text-nuit"
+            >
+              {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            </button>
             <PWAInstallButton variant="header" compact />
 
             <Link
@@ -312,7 +324,7 @@ export function VendorLayout({
 
             <div className="h-4 w-px bg-encre/10" />
 
-            <div className="flex items-center gap-2">
+            <div className="hidden sm:flex items-center gap-2">
               <div className="h-7 w-7 rounded-full bg-nuit text-safran flex items-center justify-center font-display font-bold text-xs">
                 {(user?.fullName || 'V')[0]}
               </div>
@@ -321,9 +333,49 @@ export function VendorLayout({
           </div>
         </header>
 
+        {mobileMenuOpen && (
+          <nav className="lg:hidden sticky top-14 z-20 border-b border-encre/10 bg-white p-3 shadow-xs">
+            <div className="grid grid-cols-2 gap-2">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.href}
+                    to={item.href}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={`flex min-h-11 items-center gap-2 rounded-card px-3 text-xs font-semibold ${
+                      item.active ? 'bg-nuit text-brume' : 'bg-brume/60 text-nuit'
+                    }`}
+                  >
+                    <Icon className={`h-4 w-4 shrink-0 ${item.active ? 'text-safran' : 'text-encre/55'}`} />
+                    <span className="truncate">{item.label}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          </nav>
+        )}
+
         {/* Page Inner Container */}
-        <main className="flex-1 p-8 overflow-y-auto">{children}</main>
+        <main className="flex-1 p-4 pb-24 sm:p-6 sm:pb-24 lg:p-8 lg:pb-8 overflow-y-auto">{children}</main>
       </div>
+      <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t border-encre/10 bg-white/95 px-1 pb-[env(safe-area-inset-bottom)] pt-1 shadow-[0_-4px_16px_rgba(0,0,0,0.06)] backdrop-blur lg:hidden">
+        {navItems.slice(0, 4).map((item) => {
+          const Icon = item.icon;
+          return (
+            <Link
+              key={item.href}
+              to={item.href}
+              className={`flex min-h-14 flex-col items-center justify-center gap-1 px-1 text-[10px] font-semibold ${
+                item.active ? 'text-nuit' : 'text-encre/55'
+              }`}
+            >
+              <Icon className={`h-5 w-5 ${item.active ? 'text-seve' : ''}`} />
+              <span className="max-w-full truncate">{item.label.split(' ')[0]}</span>
+            </Link>
+          );
+        })}
+      </nav>
     </div>
   );
 }
