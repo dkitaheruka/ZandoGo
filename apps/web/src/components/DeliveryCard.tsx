@@ -37,6 +37,12 @@ function mapsUrl(lat: number, lng: number) {
   return `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
 }
 
+function directionsUrl(job: DeliveryJob) {
+  const origin = `${job.pickupLat},${job.pickupLng}`;
+  const destination = `${job.dropoffLat},${job.dropoffLng}`;
+  return `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(destination)}&travelmode=driving`;
+}
+
 export function DeliveryCard({ job, onChanged }: { job: DeliveryJob; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -167,7 +173,7 @@ export function DeliveryCard({ job, onChanged }: { job: DeliveryJob; onChanged: 
     return Array.isArray(apiMessage) ? apiMessage.join(' ') : (apiMessage ?? err?.message ?? fallback);
   }
 
-  async function handleNegotiateFee(action: 'ACCEPT' | 'COUNTER') {
+  async function handleNegotiateFee(action: 'ACCEPT' | 'COUNTER' | 'PROPOSE') {
     setBusy(true);
     setError(null);
     try {
@@ -246,33 +252,40 @@ export function DeliveryCard({ job, onChanged }: { job: DeliveryJob; onChanged: 
         )}
         <p className="text-encre/60">
           Course : {Number(job.estimatedFee).toLocaleString('fr-FR', { maximumFractionDigits: 2 })} $
-          {job.distanceKm !== undefined && ` · ${job.distanceKm.toFixed(1)} km (Google Maps)`}
+          {job.distanceKm !== undefined && ` · ${job.distanceKm.toFixed(1)} km estimés à vol d’oiseau`}
         </p>
         <p className="flex flex-wrap gap-4 text-xs font-semibold">
           <a
-            href={mapsUrl(job.pickupLat, job.pickupLng)}
+            href={directionsUrl(job)}
             target="_blank"
             rel="noopener noreferrer"
             className="text-seve hover:underline"
           >
-            Point de retrait (Maps) ↗
+            Itinéraire complet Google Maps ↗
           </a>
           <a
-            href={job.clientGoogleMapsUrl || mapsUrl(job.dropoffLat, job.dropoffLng)}
+            href={mapsUrl(job.dropoffLat, job.dropoffLng)}
             target="_blank"
             rel="noopener noreferrer"
             className="text-seve hover:underline"
           >
-            Localisation client Google Maps ↗
+            Voir le point de livraison ↗
           </a>
         </p>
       </div>
+
+      {job.feeNegotiationStatus === 'PENDING_CUSTOMER_APPROVAL' ||
+      job.feeNegotiationStatus === 'PAYMENT_PENDING' ? (
+        <p className="mt-3 rounded-card border border-safran/40 bg-safran/10 px-3 py-2 text-xs text-nuit">
+          En attente de l’approbation et du paiement du client. L’expédition reste bloquée.
+        </p>
+      ) : null}
 
       {(job.feeNegotiationStatus === 'PENDING_DRIVER' || job.feeNegotiationStatus === 'COUNTERED') && (
         <div className="mt-4 rounded-card border border-seve/30 bg-seve/5 p-3.5 text-xs space-y-2.5">
           <div className="flex items-center justify-between">
             <span className="font-display font-bold text-nuit">
-              Proposition tarif livraison (avant paiement)
+              Proposition tarif livraison à traiter
             </span>
             <span className="font-mono font-bold text-seve">
               Proposé : ${Number(job.negotiatedFeeUsd ?? job.estimatedFee).toFixed(2)}
@@ -302,6 +315,32 @@ export function DeliveryCard({ job, onChanged }: { job: DeliveryJob; onChanged: 
               className="px-3.5 py-1.5 rounded-card bg-nuit text-brume font-display font-bold hover:bg-nuit/90 transition"
             >
               Contre-offre ($)
+            </button>
+          </div>
+        </div>
+      )}
+
+      {job.feeNegotiationStatus === 'REJECTED' && (
+        <div className="mt-4 rounded-card border border-wax/30 bg-wax/5 p-3.5 text-xs space-y-2.5">
+          <p className="font-display font-bold text-nuit">
+            Le client a refusé le supplément. Vous pouvez proposer un autre tarif.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="number"
+              step="0.5"
+              min="1"
+              value={counterFee}
+              onChange={(e) => setCounterFee(e.target.value)}
+              className="w-24 rounded-card border border-encre/20 bg-white px-2.5 py-1.5 font-mono font-bold text-nuit"
+            />
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => handleNegotiateFee('PROPOSE')}
+              className="px-3.5 py-1.5 rounded-card bg-nuit text-brume font-display font-bold hover:bg-nuit/90 transition disabled:opacity-50"
+            >
+              Proposer à nouveau
             </button>
           </div>
         </div>

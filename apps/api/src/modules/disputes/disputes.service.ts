@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { DisputeStatus, RoleName } from '@prisma/client';
@@ -23,6 +24,8 @@ const SLA_HOURS = 48; // règle de gestion validée
 
 @Injectable()
 export class DisputesService {
+  private readonly logger = new Logger(DisputesService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
@@ -339,7 +342,19 @@ export class DisputesService {
 
     const dispute = await this.prisma.dispute.findUnique({
       where: { id: disputeId },
-      include: { order: { include: { subOrders: true } } },
+      include: {
+        raisedBy: { select: { fullName: true, phone: true } },
+        order: {
+          include: {
+            customer: { select: { fullName: true, phone: true } },
+            subOrders: {
+              include: {
+                store: { include: { owner: { select: { fullName: true, phone: true } } } },
+              },
+            },
+          },
+        },
+      },
     });
     if (!dispute) throw new NotFoundException('Litige introuvable');
     if (dispute.status.startsWith('RESOLVED')) {
@@ -433,6 +448,68 @@ export class DisputesService {
       body: disputeMsg.text,
       data: { disputeId, status: dto.status },
     });
+
+    const amountLabel =
+      dto.status === DisputeStatus.RESOLVED_PARTIAL && dto.amountRefunded !== undefined
+        ? `${Number(dto.amountRefunded).toFixed(2)} ${dispute.order.currency}`
+        : dto.status === DisputeStatus.RESOLVED_REFUND && subOrder
+          ? `${Number(subOrder.subtotal).toFixed(2)} ${dispute.order.currency}`
+          : `0.00 ${dispute.order.currency}`;
+    const decisionLabel =
+      dto.status === DisputeStatus.RESOLVED_RELEASE
+        ? 'Décision en faveur du vendeur; les fonds sont libérés'
+        : dto.status === DisputeStatus.RESOLVED_PARTIAL
+          ? 'Remboursement partiel décidé'
+          : 'Remboursement total décidé';
+
+    if (dispute.order.customer.phone) {
+      try {
+        const smsResult = await this.assistant.sendContextualSms({
+          to: dispute.order.customer.phone,
+          notificationKey: 'DISPUTE_RESOLVED_CLIENT',
+          scenario: 'DISPUTE_UPDATE',
+          recipientRole: 'CLIENT',
+          recipientName: dispute.order.customer.fullName || undefined,
+          facts: {
+            orderNumber: dispute.order.orderNumber,
+            decision: decisionLabel,
+            amountLabel,
+          },
+          requiredTokens: [dispute.order.orderNumber, amountLabel],
+          fallbackText: `Litige ${dispute.order.orderNumber} résolu : ${decisionLabel}. Montant remboursé : ${amountLabel}.`,
+        });
+        if (!smsResult.sent) {
+          this.logger.warn(`SMS de résolution de litige client non accepté (${smsResult.status}).`);
+        }
+      } catch (err) {
+        this.logger.warn(`SMS de résolution de litige client non envoyé (${String(err)}).`);
+      }
+    }
+
+    if (subOrder?.store.owner.phone) {
+      try {
+        const smsResult = await this.assistant.sendContextualSms({
+          to: subOrder.store.owner.phone,
+          notificationKey: 'DISPUTE_RESOLVED_VENDOR',
+          scenario: 'DISPUTE_UPDATE',
+          recipientRole: 'VENDOR',
+          recipientName: subOrder.store.owner.fullName || undefined,
+          facts: {
+            orderNumber: dispute.order.orderNumber,
+            storeName: subOrder.store.storeName,
+            decision: decisionLabel,
+            amountLabel,
+          },
+          requiredTokens: [dispute.order.orderNumber, amountLabel],
+          fallbackText: `Litige ${dispute.order.orderNumber} résolu : ${decisionLabel}. Ajustement : ${amountLabel}.`,
+        });
+        if (!smsResult.sent) {
+          this.logger.warn(`SMS de résolution de litige vendeur non accepté (${smsResult.status}).`);
+        }
+      } catch (err) {
+        this.logger.warn(`SMS de résolution de litige vendeur non envoyé (${String(err)}).`);
+      }
+    }
 
     return this.prisma.dispute.findUnique({ where: { id: disputeId } });
   }

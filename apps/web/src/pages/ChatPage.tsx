@@ -359,6 +359,14 @@ export function ChatPage() {
           ? `Tarif livraison validé à $${feeUsd.toFixed(2)} ! Vous pouvez maintenant payer la commande.`
           : `Offre de $${feeUsd.toFixed(2)} envoyée au livreur.`,
       );
+    } catch (err) {
+      const apiMessage = (err as { response?: { data?: { message?: string | string[] } } }).response?.data
+        ?.message;
+      setAcceptingNotice(
+        Array.isArray(apiMessage)
+          ? apiMessage.join(' ')
+          : apiMessage || 'Impossible de mettre à jour le tarif de livraison.',
+      );
     } finally {
       setDeliveryBusy(false);
     }
@@ -637,7 +645,7 @@ export function ChatPage() {
                   </span>
                   {activeConv.distanceKm && (
                     <span className="text-[11px] font-mono text-brume/70">
-                      Distance GPS : {activeConv.distanceKm} km
+                      Distance estimée : {activeConv.distanceKm} km à vol d’oiseau
                     </span>
                   )}
                 </div>
@@ -650,7 +658,7 @@ export function ChatPage() {
                       className="inline-flex items-center gap-1 text-[11px] font-semibold text-safran hover:underline"
                     >
                       <MapPin className="w-3 h-3" />
-                      <span>Voir point Google Maps ↗</span>
+                      <span>Voir le point de livraison ↗</span>
                     </a>
                   )}
                 </div>
@@ -1091,7 +1099,7 @@ export function ChatPage() {
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-base text-nuit flex items-center gap-2">
                 <MapPin className="w-4 h-4 text-seve" />
-                <span>Envoyer ma localisation Google Maps</span>
+                <span>Définir mon point de livraison</span>
               </h3>
               <button type="button" onClick={() => setMapsModalOpen(false)} className="text-encre/40 hover:text-nuit">
                 <X className="w-5 h-5" />
@@ -1099,7 +1107,7 @@ export function ChatPage() {
             </div>
 
             <p className="text-xs text-encre/65">
-              Permettez au livreur de voir votre position exacte sur Google Maps et de convenir d’un prix juste selon le kilométrage réel.
+              Ce point sert de destination pour créer un itinéraire complet depuis le retrait. Il ne partage pas votre position en continu; seul le suivi GPS du livreur reste actif pendant la course.
             </p>
 
             <button
@@ -1123,12 +1131,12 @@ export function ChatPage() {
               className="w-full py-2.5 px-4 rounded-card bg-seve text-brume font-display font-bold text-xs hover:bg-seve/90 transition flex items-center justify-center gap-2"
             >
               <Navigation className="w-4 h-4" />
-              <span>Utiliser ma position GPS actuelle</span>
+              <span>Utiliser ma position actuelle comme destination</span>
             </button>
 
             <div className="space-y-1.5">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-encre/60">
-                Ou sélectionner un repère à Goma (Nord-Kivu) :
+                Ou choisir un repère de livraison à Goma (Nord-Kivu) :
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {GOMA_ZONES.map((z) => (
@@ -1147,7 +1155,7 @@ export function ChatPage() {
 
             <div className="pt-2 border-t border-encre/10 space-y-2">
               <label className="block text-[11px] font-semibold text-encre/75">
-                Ou coller un lien Google Maps partagé :
+                Ou coller un lien Google Maps du point de livraison :
               </label>
               <div className="flex gap-2">
                 <input

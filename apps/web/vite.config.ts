@@ -2274,11 +2274,16 @@ function mockApiPlugin(): Plugin {
             accessToken: 'mock-jwt-token-12345',
             verificationPending: true,
             devOtpPreview: '482910',
+            verificationDelivery: {
+              channel: 'SMS',
+              sent: false,
+              status: 'SIMULATED',
+            },
           });
         }
         if (path === '/auth/forgot-password' && method === 'POST') {
           return json({
-            message: 'Si un compte correspond à cet identifiant, un code OTP a été envoyé.',
+            message: 'Mode test local : aucun SMS réel n’a été envoyé.',
             devOtpPreview: '482910',
           });
         }
@@ -2290,7 +2295,12 @@ function mockApiPlugin(): Plugin {
           return json({ verified: true, status: 'ACTIVE' });
         }
         if (path === '/auth/resend-otp' && method === 'POST') {
-          return json({ sent: true, devOtpPreview: '482910' });
+          return json({
+            sent: false,
+            deliveryStatus: 'SIMULATED',
+            message: 'Mode test local : aucun SMS réel n’a été envoyé.',
+            devOtpPreview: '482910',
+          });
         }
         if (path === '/auth/logout' && method === 'POST') {
           return json({ success: true });

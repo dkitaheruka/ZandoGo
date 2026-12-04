@@ -5,7 +5,7 @@ import { AssistantModule } from '../assistant/assistant.module';
 import { AuthModule } from '../auth/auth.module';
 import { UploadsModule } from '../uploads/uploads.module';
 import { AfricasTalkingSmsController } from './africastalking-sms.controller';
-import { AfricasTalkingSmsService } from './africastalking-sms.service';
+import { SmsModule } from './sms.module';
 import { ChatController } from './chat.controller';
 import { ChatGateway } from './chat.gateway';
 import { ChatService } from './chat.service';
@@ -17,10 +17,9 @@ import { PresenceService } from './presence.service';
 import { TrackingGateway } from './tracking.gateway';
 
 @Module({
-  imports: [AuditModule, AuthModule, AssistantModule, UploadsModule],
+  imports: [AuditModule, AuthModule, AssistantModule, SmsModule, UploadsModule],
   controllers: [AfricasTalkingSmsController, ChatController, NotificationsController, PresenceController],
   providers: [
-    AfricasTalkingSmsService,
     ChatGateway,
     ChatService,
     NotificationsGateway,
@@ -29,6 +28,6 @@ import { TrackingGateway } from './tracking.gateway';
     TrackingGateway,
     WsJwtGuard,
   ],
-  exports: [AfricasTalkingSmsService, ChatService, NotificationsGateway, PresenceGateway, PresenceService, TrackingGateway],
+  exports: [SmsModule, ChatService, NotificationsGateway, PresenceGateway, PresenceService, TrackingGateway],
 })
 export class RealtimeModule {}

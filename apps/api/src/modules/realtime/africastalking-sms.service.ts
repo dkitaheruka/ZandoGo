@@ -1,7 +1,14 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AuditService } from '../../common/audit/audit.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import {
+  defaultSmsNotificationSettings,
+  SMS_NOTIFICATION_CASES,
+  type SmsNotificationKey,
+  type SmsNotificationSettings,
+  type SmsNotificationSettingsResponse,
+} from './sms-notification-settings';
 import {
   buildMessagingEndpoint,
   describeSmsStatusCode,
@@ -44,6 +51,7 @@ export interface AfricasTalkingInboxMessage {
 }
 
 const OPT_OUT_SETTING_KEY = 'sms_opt_out_numbers';
+const SMS_NOTIFICATION_SETTING_KEY = 'sms_notification_settings';
 
 /**
  * Service complet Africa's Talking SMS (Live & Sandbox) :
@@ -97,9 +105,88 @@ export class AfricasTalkingSmsService {
         }
       }
     } catch {
-      // Fall back to in-memory cache if DB setting isn't readable
+      this.logger.warn('Impossible de lire la liste des numéros désabonnés.');
     }
     return Array.from(this.inMemoryOptOuts);
+  }
+
+  async getNotificationSettings(): Promise<SmsNotificationSettingsResponse> {
+    const row = await this.prisma.platformSetting.findUnique({
+      where: { key: SMS_NOTIFICATION_SETTING_KEY },
+    });
+    const stored =
+      row?.value && typeof row.value === 'object' && !Array.isArray(row.value)
+        ? (row.value as Record<string, unknown>)
+        : {};
+    const settings = defaultSmsNotificationSettings();
+
+    for (const key of Object.keys(SMS_NOTIFICATION_CASES) as SmsNotificationKey[]) {
+      if (typeof stored[key] === 'boolean') {
+        settings[key] = stored[key] as boolean;
+      }
+    }
+
+    return {
+      settings,
+      cases: Object.entries(SMS_NOTIFICATION_CASES).map(([key, metadata]) => ({
+        key: key as SmsNotificationKey,
+        enabled: settings[key as SmsNotificationKey],
+        ...metadata,
+      })),
+      updatedAt: row?.updatedAt?.toISOString() ?? new Date().toISOString(),
+    };
+  }
+
+  async isNotificationEnabled(key: SmsNotificationKey): Promise<boolean> {
+    const settings = await this.getNotificationSettings();
+    return settings.settings[key];
+  }
+
+  async updateNotificationSettings(
+    adminId: string,
+    patch: Record<string, unknown>,
+  ): Promise<SmsNotificationSettingsResponse> {
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch) || Object.keys(patch).length === 0) {
+      throw new BadRequestException('Au moins un réglage SMS doit être fourni.');
+    }
+
+    const current = await this.getNotificationSettings();
+    const next = { ...current.settings };
+
+    for (const [key, value] of Object.entries(patch)) {
+      if (!Object.prototype.hasOwnProperty.call(SMS_NOTIFICATION_CASES, key)) {
+        throw new BadRequestException(`Cas SMS inconnu : ${key}`);
+      }
+      if (typeof value !== 'boolean') {
+        throw new BadRequestException(`Le réglage ${key} doit être un booléen.`);
+      }
+      next[key as SmsNotificationKey] = value;
+    }
+
+    const saved = await this.prisma.platformSetting.upsert({
+      where: { key: SMS_NOTIFICATION_SETTING_KEY },
+      update: { value: next, updatedBy: adminId },
+      create: { key: SMS_NOTIFICATION_SETTING_KEY, value: next, updatedBy: adminId },
+    });
+
+    await this.audit.log({
+      actorUserId: adminId,
+      action: 'sms.notification_settings.update',
+      entityType: 'PlatformSetting',
+      entityId: SMS_NOTIFICATION_SETTING_KEY,
+      beforeState: current.settings,
+      afterState: next,
+    });
+
+    return {
+      settings: next,
+      cases: Object.entries(SMS_NOTIFICATION_CASES).map(([key, metadata]) => ({
+        key: key as SmsNotificationKey,
+        enabled: next[key as SmsNotificationKey],
+        ...metadata,
+      })),
+      updatedAt: saved.updatedAt.toISOString(),
+    };
   }
 
   private async addOptOutNumber(phoneNumber: string, actorUserId?: string): Promise<string> {
@@ -128,6 +215,7 @@ export class AfricasTalkingSmsService {
       keyword?: string;
       linkId?: string;
       retryDurationInHours?: number;
+      notificationKey?: SmsNotificationKey;
     },
   ): Promise<AfricasTalkingSmsResult> {
     const { apiKey, username, senderId, defaultEnqueue, isSandbox } = this.getCredentials();
@@ -143,8 +231,17 @@ export class AfricasTalkingSmsService {
       };
     }
 
+    if (options?.notificationKey && !(await this.isNotificationEnabled(options.notificationKey))) {
+      return {
+        sent: false,
+        provider: 'AFRICASTALKING',
+        recipient: normalizedRecipient,
+        status: 'SKIPPED_DISABLED',
+      };
+    }
+
     if (!apiKey) {
-      this.logger.log(`[Africa's Talking DryRun] SMS -> ${normalizedRecipient}: ${message}`);
+      this.logger.log("[Africa's Talking] SMS skipped because AFRICASTALKING_API_KEY is not configured.");
       return {
         sent: false,
         provider: 'AFRICASTALKING',
@@ -160,10 +257,10 @@ export class AfricasTalkingSmsService {
       username,
       to: normalizedRecipient,
       message,
-      from: senderId,
       bulkSMSMode: '1',
       enqueue: String(enqueue),
     });
+    if (!isSandbox) form.set('from', senderId);
     if (options?.keyword) form.set('keyword', options.keyword);
     if (options?.linkId) form.set('linkId', options.linkId);
     if (options?.retryDurationInHours && options.retryDurationInHours > 0) {
@@ -266,7 +363,7 @@ export class AfricasTalkingSmsService {
 
     if (!apiKey) {
       this.logger.log(
-        `[Africa's Talking DryRun Bulk] ${allowed.length} destinataire(s) (${excluded.length} Opt-Out exclus): ${message}`,
+        `[Africa's Talking] Bulk SMS skipped because AFRICASTALKING_API_KEY is not configured (${allowed.length} eligible recipient(s)).`,
       );
       return {
         sent: false,
@@ -285,6 +382,13 @@ export class AfricasTalkingSmsService {
     }
 
     const endpoint = buildMessagingEndpoint({ isSandbox, mode: 'bulk_json' });
+    const sandboxForm = new URLSearchParams({
+      username,
+      to: allowed.join(','),
+      message,
+      bulkSMSMode: '1',
+      enqueue: String(enqueue),
+    });
 
     try {
       const response = isSandbox
@@ -295,14 +399,7 @@ export class AfricasTalkingSmsService {
               'Content-Type': 'application/x-www-form-urlencoded',
               apiKey,
             },
-            body: new URLSearchParams({
-              username,
-              to: allowed.join(','),
-              message,
-              from: senderId,
-              bulkSMSMode: '1',
-              enqueue: String(enqueue),
-            }).toString(),
+            body: sandboxForm.toString(),
           })
         : await fetch(endpoint, {
             method: 'POST',
@@ -567,7 +664,7 @@ export class AfricasTalkingSmsService {
       ? ` Téléchargez votre livre ici : ${params.digitalDownloadUrl}`
       : ' Suivi coursier actif sur ZandoGo Goma.';
     const text = `ZandoGo Goma : Paiement ${params.amountLabel}${opNote} confirmé (Réf ${ref}) pour ${params.orderNumber}.${downloadNote}`;
-    return this.sendSms(params.phone, text);
+    return this.sendSms(params.phone, text, { notificationKey: 'PAYMENT_SUCCESS_CLIENT' });
   }
 
   async sendCourierDeliveryOtp(params: {
@@ -577,6 +674,6 @@ export class AfricasTalkingSmsService {
     driverName: string;
   }) {
     const text = `ZandoGo Livraison : ${params.driverName} est en route pour ${params.orderNumber}. Code secret de remise : ${params.otpCode}.`;
-    return this.sendSms(params.phone, text);
+    return this.sendSms(params.phone, text, { notificationKey: 'DELIVERY_OTP_CLIENT' });
   }
 }

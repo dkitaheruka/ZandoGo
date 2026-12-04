@@ -211,8 +211,9 @@ export function AssistantWidget() {
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-card bg-nuit hover:bg-nuit/95 text-safran border border-safran/40 px-4 py-3 text-xs font-display font-bold shadow-xl transition-transform hover:-translate-y-0.5"
+          className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-3 z-50 inline-flex min-h-11 items-center gap-2 rounded-card bg-nuit hover:bg-nuit/95 text-safran border border-safran/40 px-4 py-3 text-xs font-display font-bold shadow-xl transition-transform hover:-translate-y-0.5 lg:bottom-5 lg:right-5 lg:z-40"
           aria-label="Ouvrir l'Assistant IA ZandoGo"
+          aria-expanded={open}
         >
           <Sparkles className="w-4 h-4 shrink-0" />
           <span>Assistant ZandoGo</span>
@@ -222,9 +223,10 @@ export function AssistantWidget() {
       {/* Assistant drawer */}
       {open && (
         <div
-          className="fixed bottom-5 right-5 z-50 w-[calc(100vw-2.5rem)] sm:w-[400px] max-h-[82vh] flex flex-col rounded-card bg-white border border-encre/15 shadow-2xl overflow-hidden text-encre"
+          className="fixed inset-x-2 top-[calc(4.5rem+env(safe-area-inset-top))] bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-50 flex min-h-0 flex-col overflow-hidden rounded-card border border-encre/15 bg-white text-encre shadow-2xl sm:left-auto sm:right-4 sm:w-[400px] lg:bottom-5 lg:right-5 lg:top-auto lg:max-h-[82vh]"
           role="dialog"
           aria-label="Assistant IA Hybride ZandoGo"
+          aria-modal="true"
         >
           {/* Header */}
           <div className="bg-nuit text-white px-4 py-3.5 border-b border-white/10">
@@ -342,7 +344,7 @@ export function AssistantWidget() {
           </div>
 
           {/* Messages */}
-          <div ref={listRef} className="flex-1 overflow-y-auto p-4 space-y-3 bg-brume/35 min-h-[240px] max-h-[420px]">
+          <div ref={listRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain bg-brume/35 p-3 sm:min-h-[240px] sm:max-h-[420px] sm:p-4">
             {messages.length === 0 ? (
               <div className="space-y-3">
                 <div className="p-3 rounded-card bg-white border border-encre/10 text-xs text-encre/80 leading-relaxed">
@@ -407,12 +409,12 @@ export function AssistantWidget() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="Posez votre question ZandoGo…"
-              className="flex-1 rounded-card border border-encre/20 bg-brume/30 px-3 py-2 text-xs text-encre outline-none focus:border-seve"
+              className="min-h-11 flex-1 rounded-card border border-encre/20 bg-brume/30 px-3 py-2 text-base text-encre outline-none focus:border-seve sm:text-xs"
             />
             <button
               type="submit"
               disabled={sending || !input.trim()}
-              className="inline-flex items-center justify-center rounded-card bg-seve hover:bg-seve/90 text-white p-2.5 disabled:opacity-50 transition"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-card bg-seve p-2.5 text-white transition hover:bg-seve/90 disabled:opacity-50"
               aria-label="Envoyer"
             >
               <Send className="w-4 h-4" />

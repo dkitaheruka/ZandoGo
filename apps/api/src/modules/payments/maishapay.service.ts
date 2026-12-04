@@ -1,4 +1,4 @@
-import { BadGatewayException, Injectable, Logger } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { getPrimaryAppUrl, isSafePaymentRedirectUrl } from '../../common/security-rules';
@@ -156,7 +156,21 @@ export class MaishaPayService {
     if (up.includes('ORANGE')) return 'orange';
     if (up.includes('MTN')) return 'mtn';
     if (up.includes('AFRICELL')) return 'africell';
-    return 'mpesa';
+    if (up.includes('MPESA') || up.includes('M-PESA') || up.includes('VODACOM')) return 'mpesa';
+    throw new BadRequestException(`Opérateur Mobile Money non pris en charge : ${provider}`);
+  }
+
+  private normalizeB2cPhone(phone: string): string {
+    const digits = phone.replace(/\D/g, '');
+    const internationalDigits = phone.trim().startsWith('+')
+      ? digits
+      : digits.startsWith('243')
+        ? digits
+        : `243${digits.replace(/^0+/, '')}`;
+    if (!/^\d{9,15}$/.test(internationalDigits)) {
+      throw new BadRequestException('Le numéro du bénéficiaire Mobile Money est invalide');
+    }
+    return `+${internationalDigits}`;
   }
 
   /**
@@ -479,14 +493,15 @@ export class MaishaPayService {
     callbackUrl: string;
   }): Promise<MaishaPayB2cResult> {
     const endpoint = `${this.baseUrl}/b2c/transfer`;
-    const normalizedPhone = params.recipientPhone.startsWith('+')
-      ? params.recipientPhone
-      : `+243${params.recipientPhone.replace(/^0+/, '')}`;
+    const normalizedPhone = this.normalizeB2cPhone(params.recipientPhone);
     const op = this.mapOperatorSlug(params.operator);
 
     if (!this.hasLiveCredentials) {
+      if (this.isProduction) {
+        throw new BadGatewayException('MaishaPay B2C n’est pas configuré; aucun transfert n’a été envoyé.');
+      }
       return {
-        status: 'success',
+        status: 'simulated',
         transactionId: `ZG-B2C-${params.reference.slice(-8)}`,
         reference: params.reference,
         paymentStatus: 'PROCESSING',
@@ -494,8 +509,9 @@ export class MaishaPayService {
       };
     }
 
+    let response: Response;
     try {
-      const response = await fetch(endpoint, {
+      response = await fetch(endpoint, {
         method: 'POST',
         headers: this.buildHeaders(),
         body: JSON.stringify({
@@ -508,15 +524,6 @@ export class MaishaPayService {
           callback_url: params.callbackUrl,
         }),
       });
-      const raw = (await response.json()) as Record<string, any>;
-      return {
-        status: raw?.status || 'success',
-        transactionId:
-          raw?.data?.transaction_id || raw?.transaction_id || `ZG-B2C-${params.reference.slice(-8)}`,
-        reference: params.reference,
-        paymentStatus: (raw?.data?.payment_status as MaishaPayTransactionStatus) || 'PROCESSING',
-        raw,
-      };
     } catch (err) {
       this.logger.warn(`Transfert B2C indisponible : ${String(err)}`);
       return {
@@ -527,6 +534,87 @@ export class MaishaPayService {
         raw: { error: String(err) },
       };
     }
+
+    let raw: Record<string, any>;
+    try {
+      raw = (await response.json()) as Record<string, any>;
+    } catch {
+      return {
+        status: 'unknown',
+        transactionId: `ZG-B2C-${params.reference.slice(-8)}`,
+        reference: params.reference,
+        paymentStatus: 'PENDING',
+        raw: { error: 'Réponse MaishaPay B2C invalide; statut à vérifier.' },
+      };
+    }
+    if (!response.ok) {
+      if (response.status >= 500) {
+        return {
+          status: 'unknown',
+          transactionId: `ZG-B2C-${params.reference.slice(-8)}`,
+          reference: params.reference,
+          paymentStatus: 'PENDING',
+          raw: { error: `MaishaPay B2C HTTP ${response.status}; statut à vérifier.` },
+        };
+      }
+      const providerMessage =
+        raw?.errors?.message ||
+        raw?.errors?.details ||
+        raw?.message ||
+        `MaishaPay B2C a rejeté la demande (HTTP ${response.status}).`;
+      this.logger.warn(`MaishaPay B2C HTTP ${response.status}: ${providerMessage}`);
+      throw new BadGatewayException(providerMessage);
+    }
+
+    if (Number(raw?.status_code) >= 500) {
+      return {
+        status: 'unknown',
+        transactionId: `ZG-B2C-${params.reference.slice(-8)}`,
+        reference: params.reference,
+        paymentStatus: 'PENDING',
+        raw: { error: 'MaishaPay B2C a signalé une erreur serveur; statut à vérifier.', response: raw },
+      };
+    }
+    if (
+      Number(raw?.status_code) >= 400 ||
+      /^(ERROR|FAILED|FAILURE|REJECTED)$/.test(String(raw?.status).toUpperCase())
+    ) {
+      throw new BadGatewayException(
+        raw?.errors?.message ||
+          raw?.errors?.details ||
+          raw?.message ||
+          'MaishaPay B2C a refusé la demande.',
+      );
+    }
+
+    const rawStatus = String(
+      raw?.data?.payment_status ||
+        raw?.payment_status ||
+        raw?.data?.transactionStatus ||
+        raw?.transactionStatus ||
+        'PROCESSING',
+    ).toUpperCase();
+    const paymentStatus: MaishaPayTransactionStatus =
+      rawStatus === 'SUCCESS' || rawStatus === 'SUCCEEDED' || rawStatus === 'COMPLETED'
+        ? 'SUCCESS'
+        : rawStatus === 'FAILED' || rawStatus === 'FAILURE' || rawStatus === 'REJECTED'
+          ? 'FAILED'
+          : rawStatus === 'CANCELLED' || rawStatus === 'CANCELED'
+            ? 'CANCELLED'
+            : rawStatus === 'EXPIRED'
+              ? 'EXPIRED'
+              : rawStatus === 'PENDING'
+                ? 'PENDING'
+                : 'PROCESSING';
+    const transactionId =
+      raw?.data?.transaction_id || raw?.transaction_id || `ZG-B2C-${params.reference.slice(-8)}`;
+    return {
+      status: String(raw?.status || 'accepted'),
+      transactionId: String(transactionId),
+      reference: params.reference,
+      paymentStatus,
+      raw,
+    };
   }
 
   /**
@@ -545,6 +633,9 @@ export class MaishaPayService {
       name: string;
     }>;
   }): Promise<Record<string, any>> {
+    if (params.recipients.length === 0 || params.recipients.length > 1000) {
+      throw new BadRequestException('Le transfert groupé doit contenir entre 1 et 1000 bénéficiaires.');
+    }
     const endpoint = `${this.baseUrl}/b2c/bulk-transfer`;
     const payload = {
       batch_reference: params.batchReference,
@@ -560,6 +651,9 @@ export class MaishaPayService {
     };
 
     if (!this.hasLiveCredentials) {
+      if (this.isProduction) {
+        throw new BadGatewayException('MaishaPay B2C n’est pas configuré; aucun transfert groupé n’a été envoyé.');
+      }
       return {
         status: 'accepted',
         batch_id: `ZG-BATCH-${params.batchReference.slice(-8)}`,
@@ -572,7 +666,28 @@ export class MaishaPayService {
       headers: this.buildHeaders(),
       body: JSON.stringify(payload),
     });
-    return (await response.json()) as Record<string, any>;
+    const raw = (await response.json()) as Record<string, any>;
+    if (!response.ok) {
+      const providerMessage =
+        raw?.errors?.message ||
+        raw?.errors?.details ||
+        raw?.message ||
+        `MaishaPay B2C groupé a rejeté la demande (HTTP ${response.status}).`;
+      this.logger.warn(`MaishaPay B2C groupé HTTP ${response.status}: ${providerMessage}`);
+      throw new BadGatewayException(providerMessage);
+    }
+    if (
+      Number(raw?.status_code) >= 400 ||
+      /^(ERROR|FAILED|FAILURE|REJECTED)$/.test(String(raw?.status).toUpperCase())
+    ) {
+      throw new BadGatewayException(
+        raw?.errors?.message ||
+          raw?.errors?.details ||
+          raw?.message ||
+          'MaishaPay B2C groupé a refusé la demande.',
+      );
+    }
+    return raw;
   }
 
   /**

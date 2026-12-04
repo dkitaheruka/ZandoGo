@@ -36,6 +36,14 @@ export function RegisterPage() {
       });
       if (result?.verificationPending) {
         setDevOtpPreview(result.devOtpPreview || null);
+        const delivery = result.verificationDelivery;
+        setOtpNotice(
+          delivery?.sent
+            ? 'Le fournisseur SMS a accepté le code. Sa réception peut prendre quelques instants.'
+            : delivery?.status === 'EMAIL_DELIVERY_NOT_CONFIGURED'
+              ? 'La vérification par e-mail n’est pas configurée. Ajoutez un numéro de téléphone pour recevoir un code par SMS.'
+              : 'Le SMS n’a pas été accepté. Vérifiez le numéro puis demandez un nouveau code.',
+        );
         setOtpStep(true);
       } else {
         navigate(redirectTarget, { replace: true });
@@ -72,7 +80,11 @@ export function RegisterPage() {
     setError(null);
     setOtpNotice(null);
     try {
-      const { data } = await api.post<{ message?: string; devOtpPreview?: string }>('/auth/resend-otp');
+      const { data } = await api.post<{
+        message?: string;
+        devOtpPreview?: string;
+        sent?: boolean;
+      }>('/auth/resend-otp');
       if (data?.devOtpPreview) setDevOtpPreview(data.devOtpPreview);
       setOtpNotice(data?.message || 'Nouveau code OTP envoyé.');
     } catch {
@@ -149,7 +161,7 @@ export function RegisterPage() {
               <h1 className="font-display text-2xl font-bold text-nuit">Confirmez votre compte</h1>
             </div>
             <p className="text-encre/70 leading-relaxed">
-              Votre compte est créé ! Saisissez le code OTP à 6 chiffres envoyé à votre numéro/e-mail pour activer le badge Compte Vérifié.
+              Votre compte est créé. Saisissez le code OTP à 6 chiffres reçu pour activer le badge Compte Vérifié.
             </p>
 
             {devOtpPreview && (

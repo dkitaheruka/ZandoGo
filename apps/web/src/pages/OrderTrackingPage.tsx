@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   MapPin,
@@ -33,6 +33,12 @@ const STATUS_LABEL: Record<string, string> = {
   FAILED: 'Échec de la livraison',
 };
 
+type FeePaymentMethod =
+  | 'MOBILE_MONEY_MPESA'
+  | 'MOBILE_MONEY_AIRTEL'
+  | 'MOBILE_MONEY_ORANGE'
+  | 'MOBILE_MONEY_MTN';
+
 function mapsUrl(lat: number, lng: number) {
   return `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
 }
@@ -44,39 +50,165 @@ export function OrderTrackingPage() {
   const [simulating, setSimulating] = useState<boolean>(true);
   const [position, setPosition] = useState<{ lat: number; lng: number; recordedAt: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [feePaymentError, setFeePaymentError] = useState<string | null>(null);
+  const [feePaymentMessage, setFeePaymentMessage] = useState<string | null>(null);
+  const [feePaymentBusy, setFeePaymentBusy] = useState(false);
+  const [feePaymentId, setFeePaymentId] = useState<string | null>(null);
+  const [feePaymentMethod, setFeePaymentMethod] = useState<FeePaymentMethod>('MOBILE_MONEY_MPESA');
+  const [feePaymentPhone, setFeePaymentPhone] = useState('');
+
+  const loadDelivery = useCallback(async (id: string, showError = true) => {
+    try {
+      const { data } = await api.get<DeliveryJob[]>(`/delivery/by-order/${id}`);
+      if (!data || data.length === 0) {
+        if (showError) setError("Aucune livraison n'a encore été créée pour cette commande.");
+        return;
+      }
+
+      const job =
+        data.find((candidate) =>
+          ['PENDING_CUSTOMER_APPROVAL', 'PAYMENT_PENDING'].includes(
+            candidate.feeNegotiationStatus || '',
+          ),
+        ) || data[0];
+      setDelivery(job);
+      if (job.status === 'DELIVERED') {
+        setProgress(1);
+        setSimulating(false);
+      } else if (job.status === 'ASSIGNED') {
+        setProgress(0.2);
+      } else if (job.status === 'PICKED_UP') {
+        setProgress(0.4);
+      }
+      const lastPing = job.trackingPings?.[job.trackingPings.length - 1];
+      if (lastPing) {
+        setPosition(lastPing);
+      } else {
+        setPosition({
+          lat: job.pickupLat + (job.dropoffLat - job.pickupLat) * 0.58,
+          lng: job.pickupLng + (job.dropoffLng - job.pickupLng) * 0.58,
+          recordedAt: new Date().toISOString(),
+        });
+      }
+    } catch {
+      if (showError) setError('Impossible de charger le suivi de cette commande.');
+    }
+  }, []);
 
   useEffect(() => {
-    if (!orderId) return;
-    api
-      .get<DeliveryJob[]>(`/delivery/by-order/${orderId}`)
-      .then(({ data }) => {
-        if (!data || data.length === 0) {
-          setError("Aucune livraison n'a encore été créée pour cette commande.");
-        } else {
-          const job = data[0];
-          setDelivery(job);
-          if (job.status === 'DELIVERED') {
-            setProgress(1);
-            setSimulating(false);
-          } else if (job.status === 'ASSIGNED') {
-            setProgress(0.2);
-          } else if (job.status === 'PICKED_UP') {
-            setProgress(0.4);
-          }
-          const lastPing = job.trackingPings?.[job.trackingPings.length - 1];
-          if (lastPing) {
-            setPosition(lastPing);
-          } else {
-            setPosition({
-              lat: job.pickupLat + (job.dropoffLat - job.pickupLat) * 0.58,
-              lng: job.pickupLng + (job.dropoffLng - job.pickupLng) * 0.58,
-              recordedAt: new Date().toISOString(),
-            });
-          }
+    if (orderId) void loadDelivery(orderId);
+  }, [loadDelivery, orderId]);
+
+  useEffect(() => {
+    if (!feePaymentId || !orderId) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const { data } = await api.get<{ status: string }>(`/payments/status/${feePaymentId}`);
+        if (data.status === 'SUCCESS') {
+          setFeePaymentId(null);
+          setFeePaymentMessage('Paiement confirmé. Le tarif de livraison est maintenant validé.');
+          await loadDelivery(orderId, false);
+        } else if (data.status === 'FAILED' || data.status === 'CANCELLED') {
+          setFeePaymentId(null);
+          setFeePaymentError('Le paiement a échoué. Vous pouvez relancer la demande depuis cette page.');
+          await loadDelivery(orderId, false);
         }
-      })
-      .catch(() => setError('Impossible de charger le suivi de cette commande.'));
-  }, [orderId]);
+      } catch {
+        setFeePaymentError('Impossible de vérifier le paiement pour le moment. Réessayez dans quelques instants.');
+      }
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [feePaymentId, loadDelivery, orderId]);
+
+  async function approveDeliveryFee() {
+    if (!delivery || !orderId) return;
+    setFeePaymentError(null);
+    setFeePaymentMessage(null);
+    setFeePaymentBusy(true);
+    try {
+      const { data } = await api.post<{
+        status?: string;
+        transactionId?: string;
+        ussdCode?: string;
+      }>('/payments/initiate', {
+        orderId,
+        deliveryId: delivery.id,
+        methodCode: feePaymentMethod,
+        phoneNumber: feePaymentPhone,
+      });
+      if (data.status === 'SUCCESS') {
+        setFeePaymentMessage('Paiement confirmé. Le tarif de livraison est maintenant validé.');
+        await loadDelivery(orderId, false);
+      } else if (data.transactionId) {
+        setFeePaymentId(data.transactionId);
+        setFeePaymentMessage(
+          data.ussdCode
+            ? `Confirmez la demande sur votre téléphone (code ${data.ussdCode}). Cette page vérifiera le paiement automatiquement.`
+            : 'Confirmez la demande de paiement sur votre téléphone. Cette page vérifiera le paiement automatiquement.',
+        );
+      } else {
+        throw new Error('La demande de paiement ne contient pas de référence de transaction.');
+      }
+    } catch (err) {
+      const responseMessage = (err as { response?: { data?: { message?: string | string[] } } }).response?.data
+        ?.message;
+      setFeePaymentError(
+        Array.isArray(responseMessage)
+          ? responseMessage.join(' ')
+          : responseMessage || (err instanceof Error ? err.message : 'Impossible de lancer le paiement.'),
+      );
+    } finally {
+      setFeePaymentBusy(false);
+    }
+  }
+
+  async function approveAlreadyPaidFee() {
+    if (!delivery || !orderId) return;
+    setFeePaymentBusy(true);
+    setFeePaymentError(null);
+    try {
+      await api.post(`/delivery/deliveries/${delivery.id}/negotiate`, {
+        action: 'ACCEPT',
+        feeUsd: Number(delivery.negotiatedFeeUsd),
+      });
+      await loadDelivery(orderId, false);
+      setFeePaymentMessage('Tarif accepté. Le livreur peut maintenant poursuivre la course.');
+    } catch (err) {
+      const responseMessage = (err as { response?: { data?: { message?: string | string[] } } }).response?.data
+        ?.message;
+      setFeePaymentError(
+        Array.isArray(responseMessage)
+          ? responseMessage.join(' ')
+          : responseMessage || 'Impossible de confirmer le tarif.',
+      );
+    } finally {
+      setFeePaymentBusy(false);
+    }
+  }
+
+  async function rejectDeliveryFee() {
+    if (!delivery || !orderId) return;
+    setFeePaymentBusy(true);
+    setFeePaymentError(null);
+    try {
+      await api.post(`/delivery/deliveries/${delivery.id}/negotiate`, {
+        action: 'REJECT',
+        feeUsd: Number(delivery.negotiatedFeeUsd ?? delivery.estimatedFee),
+      });
+      await loadDelivery(orderId, false);
+      setFeePaymentMessage('Proposition refusée. Le livreur peut vous transmettre un autre tarif.');
+    } catch (err) {
+      const responseMessage = (err as { response?: { data?: { message?: string | string[] } } }).response?.data
+        ?.message;
+      setFeePaymentError(
+        Array.isArray(responseMessage)
+          ? responseMessage.join(' ')
+          : responseMessage || 'Impossible de refuser cette proposition.',
+      );
+    } finally {
+      setFeePaymentBusy(false);
+    }
+  }
 
   // WebSocket live tracking listener
   useEffect(() => {
@@ -143,6 +275,12 @@ export function OrderTrackingPage() {
     0,
     STEPS.findIndex((s) => s.key === delivery.status),
   );
+  const feeSupplement = Number(
+    (
+      Number(delivery.negotiatedFeeUsd ?? delivery.estimatedFee) -
+      Number(delivery.basePaidFee)
+    ).toFixed(2),
+  );
 
   // SVG Route Coordinates (start at 75,215 -> curve -> end at 525,75)
   const p0 = { x: 75, y: 215 };
@@ -189,6 +327,104 @@ export function OrderTrackingPage() {
           </span>
         </div>
       </div>
+
+      {delivery.feeNegotiationStatus === 'PENDING_CUSTOMER_APPROVAL' && (
+        <section className="rounded-card border border-safran/40 bg-safran/10 p-5 space-y-4">
+          <div>
+            <h2 className="font-display font-bold text-nuit">Approbation du tarif de livraison requise</h2>
+            <p className="mt-1 text-sm text-encre/75">
+              Le livreur propose un tarif final de{' '}
+              <strong>${Number(delivery.negotiatedFeeUsd ?? delivery.estimatedFee).toFixed(2)}</strong>.
+              {feeSupplement > 0
+                ? ` Le supplément à payer avant l’expédition est de $${feeSupplement.toFixed(2)}.`
+                : ' Aucun supplément n’est dû pour cette proposition.'}
+            </p>
+            <p className="mt-1 text-xs text-encre/60">
+              Le colis ne peut pas être récupéré tant que le tarif n’est pas approuvé et, si nécessaire, payé.
+            </p>
+          </div>
+
+          {feeSupplement > 0 ? (
+            <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] items-end">
+              <label className="block text-xs font-semibold text-nuit">
+                Moyen de paiement
+                <select
+                  value={feePaymentMethod}
+                  onChange={(event) => setFeePaymentMethod(event.target.value as FeePaymentMethod)}
+                  className="mt-1 block w-full rounded-card border border-encre/20 bg-white px-3 py-2 text-sm"
+                  disabled={feePaymentBusy || Boolean(feePaymentId)}
+                >
+                  <option value="MOBILE_MONEY_MPESA">M-Pesa</option>
+                  <option value="MOBILE_MONEY_AIRTEL">Airtel Money</option>
+                  <option value="MOBILE_MONEY_ORANGE">Orange Money</option>
+                  <option value="MOBILE_MONEY_MTN">MTN MoMo</option>
+                </select>
+              </label>
+              <label className="block text-xs font-semibold text-nuit">
+                Numéro Mobile Money
+                <input
+                  type="tel"
+                  value={feePaymentPhone}
+                  onChange={(event) => setFeePaymentPhone(event.target.value)}
+                  placeholder="+243..."
+                  className="mt-1 block w-full rounded-card border border-encre/20 bg-white px-3 py-2 text-sm"
+                  disabled={feePaymentBusy || Boolean(feePaymentId)}
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => void approveDeliveryFee()}
+                disabled={feePaymentBusy || Boolean(feePaymentId) || !feePaymentPhone.trim()}
+                className="rounded-card bg-seve px-4 py-2.5 text-sm font-display font-bold text-white disabled:opacity-50"
+              >
+                {feePaymentBusy ? 'Traitement…' : `Approuver et payer $${feeSupplement.toFixed(2)}`}
+              </button>
+            </div>
+          ) : feeSupplement === 0 ? (
+            <button
+              type="button"
+              onClick={() => void approveAlreadyPaidFee()}
+              disabled={feePaymentBusy}
+              className="rounded-card bg-seve px-4 py-2.5 text-sm font-display font-bold text-white disabled:opacity-50"
+            >
+              {feePaymentBusy ? 'Traitement…' : 'Approuver le tarif'}
+            </button>
+          ) : (
+            <p className="text-sm font-semibold text-wax">
+              Cette proposition est inférieure au tarif déjà payé; contactez le support pour demander un remboursement.
+            </p>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void rejectDeliveryFee()}
+            disabled={feePaymentBusy || Boolean(feePaymentId)}
+            className="rounded-card border border-wax/40 px-4 py-2 text-sm font-display font-semibold text-wax disabled:opacity-50"
+          >
+            Refuser la proposition
+          </button>
+
+          {feePaymentMessage && <p role="status" className="text-xs text-seve">{feePaymentMessage}</p>}
+          {feePaymentError && <p role="alert" className="text-xs text-wax">{feePaymentError}</p>}
+        </section>
+      )}
+
+      {delivery.feeNegotiationStatus === 'PAYMENT_PENDING' && (
+        <p className="rounded-card border border-safran/40 bg-safran/10 p-4 text-sm text-nuit">
+          Paiement du supplément en cours de vérification. La course reste bloquée jusqu’à la confirmation du fournisseur de paiement.
+        </p>
+      )}
+
+      {delivery.feeNegotiationStatus === 'COUNTERED' && (
+        <p className="rounded-card border border-encre/15 bg-white p-4 text-sm text-encre/70">
+          Votre contre-proposition a été transmise au livreur. La course ne peut pas démarrer avant accord sur le tarif.
+        </p>
+      )}
+      {delivery.feeNegotiationStatus === 'REJECTED' && (
+        <p className="rounded-card border border-encre/15 bg-white p-4 text-sm text-encre/70">
+          Vous avez refusé le supplément. La course reste en attente d’un nouveau tarif du livreur.
+        </p>
+      )}
 
       {/* Milestone Stepper */}
       <div className="rounded-card border border-encre/10 bg-white p-5 shadow-xs">

@@ -2,8 +2,11 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
+import * as crypto from 'node:crypto';
+import * as bcrypt from 'bcrypt';
 import { KycStatus, RoleName } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../common/audit/audit.service';
@@ -12,6 +15,7 @@ import { AssistantService } from '../assistant/assistant.service';
 import { WalletsService } from '../wallets/wallets.service';
 import { PaymentsService } from '../payments/payments.service';
 import { NotificationsGateway } from '../realtime/notifications.gateway';
+import { AfricasTalkingSmsService } from '../realtime/africastalking-sms.service';
 import { TrackingGateway } from '../realtime/tracking.gateway';
 import { UploadsService } from '../uploads/uploads.service';
 import { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
@@ -27,9 +31,13 @@ import { PingDto } from './dto/ping.dto';
 const BASE_FEE_USD = 1;
 const PER_KM_FEE_USD = 0.4;
 const AGENT_LOCATION_MAX_AGE_MS = 5 * 60 * 1000;
+const DELIVERY_OTP_TTL_MS = 6 * 60 * 60 * 1000;
+const DELIVERY_OTP_MAX_ATTEMPTS = 5;
 
 @Injectable()
 export class DeliveryService {
+  private readonly logger = new Logger(DeliveryService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
@@ -39,6 +47,7 @@ export class DeliveryService {
     private readonly notifications: NotificationsGateway,
     private readonly assistant: AssistantService,
     private readonly uploads: UploadsService,
+    private readonly sms: AfricasTalkingSmsService,
   ) {}
 
   async getDeliveryOptions() {
@@ -197,8 +206,9 @@ export class DeliveryService {
       take: 50,
     });
 
+    const safeRows = rows.map((row) => this.omitDeliveryOtpFields(row));
     return Promise.all(
-      rows.map(async (row) => {
+      safeRows.map(async (row) => {
         if (row.proof?.fileUrl && row.proof.fileUrl.startsWith('delivery-proofs/')) {
           try {
             const signed = await this.uploads.signedReadUrl(row.proof.fileUrl);
@@ -238,7 +248,24 @@ export class DeliveryService {
   async createDelivery(user: AuthenticatedUser, dto: CreateDeliveryDto) {
     const subOrder = await this.prisma.orderSubOrder.findUnique({
       where: { id: dto.subOrderId },
-      include: { store: true, order: { include: { deliveryAddress: true } } },
+      include: {
+        store: true,
+        order: {
+          include: {
+            deliveryAddress: true,
+            subOrders: {
+              orderBy: { id: 'asc' },
+              include: {
+                items: {
+                  include: {
+                    variant: { include: { product: { select: { productType: true } } } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
     });
     if (!subOrder) throw new NotFoundException('Sous-commande introuvable');
     const isStaff = user.roles.some(
@@ -266,6 +293,21 @@ export class DeliveryService {
       subOrder.order.deliveryAddress.longitude,
     );
     const estimatedFee = BASE_FEE_USD + distanceKm * PER_KM_FEE_USD;
+    const physicalSubOrders = subOrder.order.subOrders.filter((candidate) =>
+      candidate.items.some((item) => item.variant.product.productType !== 'DIGITAL'),
+    );
+    const physicalSubOrderCount = physicalSubOrders.length;
+    const evenShare =
+      physicalSubOrderCount > 0
+        ? Number((Number(subOrder.order.shippingFee) / physicalSubOrderCount).toFixed(2))
+        : 0;
+    const subOrderPosition = physicalSubOrders.findIndex((candidate) => candidate.id === subOrder.id);
+    const basePaidFee =
+      physicalSubOrderCount === 0
+        ? 0
+        : subOrderPosition === physicalSubOrderCount - 1
+        ? Number((Number(subOrder.order.shippingFee) - evenShare * (physicalSubOrderCount - 1)).toFixed(2))
+        : evenShare;
 
     const delivery = await this.prisma.delivery.create({
       data: {
@@ -276,6 +318,7 @@ export class DeliveryService {
         dropoffLng: subOrder.order.deliveryAddress.longitude,
         distanceKm,
         estimatedFee,
+        basePaidFee,
         status: 'AWAITING_ASSIGNMENT',
       },
     });
@@ -442,7 +485,9 @@ export class DeliveryService {
   }
 
   private async assignAgent(deliveryId: string, agentId: string) {
-    return this.prisma.$transaction(async (tx) => {
+    const otpCode = String(crypto.randomInt(100000, 1000000));
+    const otpHash = await bcrypt.hash(otpCode, 10);
+    const assigned = await this.prisma.$transaction(async (tx) => {
       const availableAgent = await tx.deliveryAgent.updateMany({
         where: { id: agentId, status: 'AVAILABLE' },
         data: { status: 'BUSY' },
@@ -452,13 +497,121 @@ export class DeliveryService {
       }
       const updatedDelivery = await tx.delivery.updateMany({
         where: { id: deliveryId, agentId: null, status: 'AWAITING_ASSIGNMENT' },
-        data: { agentId, status: 'ASSIGNED', assignedAt: new Date() },
+        data: {
+          agentId,
+          status: 'ASSIGNED',
+          assignedAt: new Date(),
+          deliveryOtpHash: otpHash,
+          deliveryOtpExpiresAt: new Date(Date.now() + DELIVERY_OTP_TTL_MS),
+          deliveryOtpAttempts: 0,
+        },
       });
       if (updatedDelivery.count !== 1) {
         throw new BadRequestException('Cette course a déjà été attribuée ou a commencé.');
       }
-      return tx.delivery.findUniqueOrThrow({ where: { id: deliveryId } });
+      return tx.delivery.findUniqueOrThrow({
+        where: { id: deliveryId },
+        include: {
+          agent: { include: { user: { select: { fullName: true, phone: true } } } },
+          subOrder: {
+            include: {
+              order: {
+                include: {
+                  customer: { select: { fullName: true, phone: true } },
+                  deliveryAddress: true,
+                },
+              },
+              store: { include: { owner: { select: { fullName: true, phone: true } } } },
+            },
+          },
+        },
+      });
     });
+
+    const orderNumber = assigned.subOrder.order.orderNumber;
+    const driverName = assigned.agent?.user.fullName || 'Votre livreur';
+    const customer = assigned.subOrder.order.customer;
+    if (customer?.phone) {
+      try {
+        const result = await this.sms.sendCourierDeliveryOtp({
+          phone: customer.phone,
+          orderNumber,
+          otpCode,
+          driverName,
+        });
+        if (!result.sent) {
+          this.logger.warn(`Code OTP de livraison non accepté (${result.status}).`);
+        }
+      } catch (err) {
+        this.logger.warn(`Code OTP de livraison non envoyé (${String(err)}).`);
+      }
+    }
+
+    const storeOwner = assigned.subOrder.store.owner;
+    if (storeOwner.phone) {
+      await this.notifyDeliverySms({
+        to: storeOwner.phone,
+        notificationKey: 'DELIVERY_ASSIGNED_VENDOR',
+        scenario: 'DELIVERY_ASSIGNED',
+        recipientRole: 'VENDOR',
+        recipientName: storeOwner.fullName || undefined,
+        facts: { orderNumber, driverName },
+        requiredTokens: [orderNumber],
+        fallbackText: `Le livreur ${driverName} a été attribué à la commande ${orderNumber}.`,
+      });
+    }
+
+    const agentUser = assigned.agent?.user;
+    if (agentUser?.phone) {
+      await this.notifyDeliverySms({
+        to: agentUser.phone,
+        notificationKey: 'DELIVERY_ASSIGNED_DELIVERY',
+        scenario: 'DELIVERY_ASSIGNED',
+        recipientRole: 'DELIVERY',
+        recipientName: agentUser.fullName || undefined,
+        facts: {
+          orderNumber,
+          storeName: assigned.subOrder.store.storeName,
+          dropoffAddress: [
+            assigned.subOrder.order.deliveryAddress?.referencePoint,
+            assigned.subOrder.order.deliveryAddress?.quartier,
+            assigned.subOrder.order.deliveryAddress?.commune,
+            assigned.subOrder.order.deliveryAddress?.ville,
+          ]
+            .filter(Boolean)
+            .join(', ') || 'Adresse de la commande',
+        },
+        requiredTokens: [orderNumber],
+        fallbackText: `Nouvelle course ${orderNumber} attribuée. Consultez ZandoGo pour le retrait et la destination.`,
+      });
+    }
+
+    return this.omitDeliveryOtpFields(assigned);
+  }
+
+  private omitDeliveryOtpFields<
+    T extends {
+      deliveryOtpHash: string | null;
+      deliveryOtpExpiresAt: Date | null;
+      deliveryOtpAttempts: number;
+    },
+  >(delivery: T): Omit<T, 'deliveryOtpHash' | 'deliveryOtpExpiresAt' | 'deliveryOtpAttempts'> {
+    const {
+      deliveryOtpHash: _deliveryOtpHash,
+      deliveryOtpExpiresAt: _deliveryOtpExpiresAt,
+      deliveryOtpAttempts: _deliveryOtpAttempts,
+      ...safeDelivery
+    } = delivery;
+    return safeDelivery;
+  }
+
+  private async notifyDeliverySms(
+    params: Parameters<AssistantService['sendContextualSms']>[0],
+  ) {
+    const result = await this.assistant.sendContextualSms(params);
+    if (!result.sent) {
+      this.logger.warn(`SMS de livraison non accepté (${result.status}).`);
+    }
   }
 
   // -------------------------------------------------------------------
@@ -480,38 +633,93 @@ export class DeliveryService {
   async negotiateDeliveryFee(
     user: AuthenticatedUser,
     deliveryId: string,
-    dto: { action: 'ACCEPT' | 'COUNTER' | 'PROPOSE'; feeUsd: number; googleMapsUrl?: string },
+    dto: { action: 'ACCEPT' | 'COUNTER' | 'PROPOSE' | 'REJECT'; feeUsd: number; googleMapsUrl?: string },
   ) {
     const delivery = await this.prisma.delivery.findUnique({
       where: { id: deliveryId },
       include: {
-        agent: true,
-        subOrder: { include: { store: true, order: true } },
+        agent: { include: { user: { select: { fullName: true, phone: true } } } },
+        subOrder: {
+          include: {
+            store: { include: { owner: { select: { fullName: true, phone: true } } } },
+            order: { include: { customer: { select: { fullName: true, phone: true } } } },
+          },
+        },
       },
     });
     if (!delivery) throw new NotFoundException('Course introuvable');
+    if (delivery.status !== 'ASSIGNED') {
+      throw new BadRequestException('Le tarif ne peut être négocié qu’avant le retrait du colis.');
+    }
 
     const isDriver = delivery.agent?.userId === user.id;
     const isCustomer = delivery.subOrder.order.customerId === user.id;
-    const isVendor =
-      delivery.subOrder.store.ownerId === user.id ||
-      user.roles.some(
-        (r) => r.role === RoleName.VENDOR_STAFF && r.scopeId === delivery.subOrder.storeId,
-      );
-    const isAdmin = user.roles.some(
-      (r) => r.role === RoleName.ADMIN || r.role === RoleName.SUPER_ADMIN,
-    );
-
-    if (!isDriver && !isCustomer && !isVendor && !isAdmin) {
+    if (!isDriver && !isCustomer) {
       throw new ForbiddenException("Vous n'êtes pas autorisé à négocier cette course");
     }
 
-    const nextFee = Math.max(0, Number(dto.feeUsd || 0));
+    if (dto.action === 'PROPOSE' && !isDriver) {
+      throw new ForbiddenException('Seul le livreur attribué peut proposer un tarif.');
+    }
+    if (dto.action === 'REJECT' && !isCustomer) {
+      throw new ForbiddenException('Seul le client peut refuser le tarif proposé.');
+    }
+    if (
+      dto.action === 'REJECT' &&
+      delivery.feeNegotiationStatus !== 'PENDING_CUSTOMER_APPROVAL'
+    ) {
+      throw new BadRequestException('Aucune proposition de supplément n’attend votre décision.');
+    }
+    if (
+      dto.action === 'ACCEPT' &&
+      ((!isCustomer && !isDriver) ||
+        (isDriver && !['PENDING_DRIVER', 'COUNTERED'].includes(delivery.feeNegotiationStatus)) ||
+        (isCustomer &&
+          !['PENDING_DRIVER', 'COUNTERED', 'PENDING_CUSTOMER_APPROVAL'].includes(
+            delivery.feeNegotiationStatus,
+          )))
+    ) {
+      throw new BadRequestException('Aucune proposition de tarif n’attend votre décision.');
+    }
+
+    const paidOrder = delivery.subOrder.order.status !== 'PENDING_PAYMENT';
+    if (
+      paidOrder &&
+      delivery.subOrder.order.paymentMethodCode === 'CASH_ON_DELIVERY' &&
+      dto.action !== 'REJECT'
+    ) {
+      throw new BadRequestException('La négociation de supplément n’est pas disponible pour les commandes en espèces.');
+    }
+    const requestedFee = Number(dto.feeUsd);
+    if (!Number.isFinite(requestedFee) || requestedFee < 0) {
+      throw new BadRequestException('Le tarif proposé est invalide.');
+    }
+    const nextFee =
+      dto.action === 'ACCEPT' || dto.action === 'REJECT'
+        ? Number(delivery.negotiatedFeeUsd ?? 0)
+        : requestedFee;
+    if (paidOrder && nextFee < Number(delivery.basePaidFee)) {
+      throw new BadRequestException('Un tarif inférieur nécessite un remboursement et ne peut pas être accepté ici.');
+    }
+    if (
+      paidOrder &&
+      dto.action === 'ACCEPT' &&
+      isCustomer &&
+      nextFee > Number(delivery.basePaidFee)
+    ) {
+      throw new BadRequestException('Le supplément doit être payé avant que le tarif soit accepté.');
+    }
+
     const nextStatus =
-      dto.action === 'ACCEPT'
+      dto.action === 'REJECT'
+        ? 'REJECTED'
+        : dto.action === 'ACCEPT' &&
+      !(paidOrder && isDriver && nextFee > Number(delivery.basePaidFee))
         ? 'AGREED'
-        : isDriver
+        : dto.action === 'COUNTER' && isCustomer
         ? 'COUNTERED'
+        : paidOrder
+        ? 'PENDING_CUSTOMER_APPROVAL'
         : 'PENDING_DRIVER';
 
     const updated = await this.prisma.$transaction(async (tx) => {
@@ -520,14 +728,14 @@ export class DeliveryService {
         data: {
           negotiatedFeeUsd: nextFee,
           feeNegotiationStatus: nextStatus,
-          ...(dto.action === 'ACCEPT' ? { estimatedFee: nextFee } : {}),
+          ...(dto.action === 'ACCEPT' && nextStatus === 'AGREED' ? { estimatedFee: nextFee } : {}),
           ...(dto.googleMapsUrl ? { clientGoogleMapsUrl: dto.googleMapsUrl } : {}),
         },
       });
 
       if (dto.action === 'ACCEPT' && delivery.subOrder.order.status === 'PENDING_PAYMENT') {
         const order = delivery.subOrder.order;
-        const newTotal = Number((Number(order.subtotal) + nextFee).toFixed(2));
+        const newTotal = Number((Number(order.total) - Number(order.shippingFee) + nextFee).toFixed(2));
         await tx.order.update({
           where: { id: order.id },
           data: { shippingFee: nextFee, total: newTotal },
@@ -545,11 +753,185 @@ export class DeliveryService {
       afterState: { feeUsd: nextFee, feeNegotiationStatus: nextStatus },
     });
 
-    return updated;
+    if (nextStatus === 'PENDING_CUSTOMER_APPROVAL') {
+      const customer = delivery.subOrder.order.customer;
+      const orderNumber = delivery.subOrder.order.orderNumber;
+      const amountLabel = `${nextFee.toFixed(2)} ${delivery.subOrder.order.currency}`;
+      const fallbackText = `Le livreur propose ${amountLabel} pour ${orderNumber}. Consultez le suivi de la commande et approuvez ou refusez avant l’expédition.`;
+      const message = await this.assistant.composeContextualMessage({
+        scenario: 'DELIVERY_FEE_PROPOSED',
+        channel: 'inapp',
+        recipientRole: 'CLIENT',
+        recipientName: customer.fullName || undefined,
+        facts: { orderNumber, amountLabel, courierName: delivery.agent?.user.fullName },
+        requiredTokens: [orderNumber, amountLabel],
+        fallbackText,
+      });
+      await this.notifications
+        .notifyUser({
+          userId: delivery.subOrder.order.customerId,
+          type: 'delivery.fee_proposed',
+          title: `Tarif de livraison à approuver · ${orderNumber}`,
+          body: message.text,
+          data: { deliveryId, orderId: delivery.subOrder.orderId },
+        })
+        .catch((err) => this.logger.warn(`Notification du tarif proposé non enregistrée (${String(err)}).`));
+
+      if (customer.phone) {
+        const smsResult = await this.assistant.sendContextualSms({
+          to: customer.phone,
+          notificationKey: 'DELIVERY_FEE_PROPOSED_CLIENT',
+          scenario: 'DELIVERY_FEE_PROPOSED',
+          recipientRole: 'CLIENT',
+          recipientName: customer.fullName || undefined,
+          facts: { orderNumber, amountLabel },
+          requiredTokens: [orderNumber, amountLabel],
+          fallbackText: `Le livreur propose ${amountLabel} pour ${orderNumber}. Ouvrez le suivi de la commande pour approuver avant expédition.`,
+        });
+        if (!smsResult.sent) this.logger.warn(`SMS de proposition de tarif non accepté (${smsResult.status}).`);
+      }
+
+      const storeOwner = delivery.subOrder.store.owner;
+      const vendorMessage = await this.assistant.composeContextualMessage({
+        scenario: 'DELIVERY_FEE_PROPOSED',
+        channel: 'inapp',
+        recipientRole: 'VENDOR',
+        recipientName: storeOwner.fullName || undefined,
+        facts: { orderNumber, amountLabel, courierName: delivery.agent?.user.fullName },
+        requiredTokens: [orderNumber, amountLabel],
+        fallbackText: `Le livreur propose un tarif final de ${amountLabel} pour ${orderNumber}. Le client doit l’approuver et payer tout supplément avant l’expédition.`,
+      });
+      await this.notifications
+        .notifyUser({
+          userId: delivery.subOrder.store.ownerId,
+          type: 'delivery.fee_proposed',
+          title: `Tarif proposé · ${orderNumber}`,
+          body: vendorMessage.text,
+          data: { deliveryId, orderId: delivery.subOrder.orderId },
+        })
+        .catch((err) => this.logger.warn(`Notification du vendeur sur le tarif non enregistrée (${String(err)}).`));
+      if (storeOwner.phone) {
+        const vendorSms = await this.assistant.sendContextualSms({
+          to: storeOwner.phone,
+          notificationKey: 'DELIVERY_FEE_PROPOSED_VENDOR',
+          scenario: 'DELIVERY_FEE_PROPOSED',
+          recipientRole: 'VENDOR',
+          recipientName: storeOwner.fullName || undefined,
+          facts: { orderNumber, amountLabel },
+          requiredTokens: [orderNumber, amountLabel],
+          fallbackText: `Le livreur propose ${amountLabel} pour ${orderNumber}. Le client doit approuver avant expédition.`,
+        });
+        if (!vendorSms.sent) this.logger.warn(`SMS de proposition au vendeur non accepté (${vendorSms.status}).`);
+      }
+    }
+
+    if (nextStatus === 'AGREED' && dto.action === 'ACCEPT') {
+      const orderNumber = delivery.subOrder.order.orderNumber;
+      const amountLabel = `${nextFee.toFixed(2)} ${delivery.subOrder.order.currency}`;
+      const parties = [
+        {
+          userId: delivery.subOrder.store.ownerId,
+          name: delivery.subOrder.store.owner.fullName,
+          phone: delivery.subOrder.store.owner.phone,
+          role: 'VENDOR' as const,
+          notificationKey: 'DELIVERY_FEE_ACCEPTED_VENDOR' as const,
+        },
+        ...(delivery.agent?.user
+          ? [{
+              userId: delivery.agent.userId,
+              name: delivery.agent.user.fullName,
+              phone: delivery.agent.user.phone,
+              role: 'DELIVERY' as const,
+              notificationKey: 'DELIVERY_FEE_ACCEPTED_DELIVERY' as const,
+            }]
+          : []),
+      ];
+      for (const party of parties) {
+        const fallbackText = `Le tarif de livraison de ${amountLabel} est convenu pour ${orderNumber}.`;
+        const message = await this.assistant.composeContextualMessage({
+          scenario: 'DELIVERY_FEE_APPROVED',
+          channel: 'inapp',
+          recipientRole: party.role,
+          recipientName: party.name || undefined,
+          facts: { orderNumber, amountLabel },
+          requiredTokens: [orderNumber, amountLabel],
+          fallbackText,
+        });
+        await this.notifications
+          .notifyUser({
+            userId: party.userId,
+            type: 'delivery.fee_agreed',
+            title: `Tarif convenu · ${orderNumber}`,
+            body: message.text,
+            data: { deliveryId, orderId: delivery.subOrder.orderId },
+          })
+          .catch((err) => this.logger.warn(`Notification du tarif convenu non enregistrée (${String(err)}).`));
+        if (party.phone) {
+          const smsResult = await this.assistant.sendContextualSms({
+            to: party.phone,
+            notificationKey: party.notificationKey,
+            scenario: 'DELIVERY_FEE_APPROVED',
+            recipientRole: party.role,
+            recipientName: party.name || undefined,
+            facts: { orderNumber, amountLabel },
+            requiredTokens: [orderNumber, amountLabel],
+            fallbackText,
+          });
+          if (!smsResult.sent) this.logger.warn(`SMS de tarif convenu non accepté (${smsResult.status}).`);
+        }
+      }
+    }
+
+    if (nextStatus === 'REJECTED' && delivery.agent?.user) {
+      const agent = delivery.agent.user;
+      const orderNumber = delivery.subOrder.order.orderNumber;
+      const amountLabel = `${nextFee.toFixed(2)} ${delivery.subOrder.order.currency}`;
+      const fallbackText = `Le client a refusé le supplément de ${amountLabel} pour ${orderNumber}. Proposez un autre tarif depuis votre espace livreur.`;
+      const message = await this.assistant.composeContextualMessage({
+        scenario: 'DELIVERY_FEE_REJECTED',
+        channel: 'inapp',
+        recipientRole: 'DELIVERY',
+        recipientName: agent.fullName || undefined,
+        facts: { orderNumber, amountLabel },
+        requiredTokens: [orderNumber, amountLabel],
+        fallbackText,
+      });
+      await this.notifications
+        .notifyUser({
+          userId: delivery.agent.userId,
+          type: 'delivery.fee_rejected',
+          title: `Tarif refusé · ${orderNumber}`,
+          body: message.text,
+          data: { deliveryId, orderId: delivery.subOrder.orderId },
+        })
+        .catch((err) => this.logger.warn(`Notification du refus de tarif non enregistrée (${String(err)}).`));
+      if (agent.phone) {
+        const smsResult = await this.assistant.sendContextualSms({
+          to: agent.phone,
+          notificationKey: 'DELIVERY_FEE_REJECTED_DELIVERY',
+          scenario: 'DELIVERY_FEE_REJECTED',
+          recipientRole: 'DELIVERY',
+          recipientName: agent.fullName || undefined,
+          facts: { orderNumber, amountLabel },
+          requiredTokens: [orderNumber, amountLabel],
+          fallbackText: `Le client refuse le supplément de ${amountLabel} pour ${orderNumber}. Proposez un autre tarif dans ZandoGo.`,
+        });
+        if (!smsResult.sent) this.logger.warn(`SMS de refus de tarif non accepté (${smsResult.status}).`);
+      }
+    }
+
+    return this.omitDeliveryOtpFields(updated);
   }
 
   async updateStatus(user: AuthenticatedUser, deliveryId: string, dto: UpdateDeliveryStatusDto) {
     const delivery = await this.assertAssignedAgent(user, deliveryId);
+    if (
+      dto.status === 'PICKED_UP' &&
+      delivery.feeNegotiationStatus !== 'NONE' &&
+      delivery.feeNegotiationStatus !== 'AGREED'
+    ) {
+      throw new BadRequestException('Attendez l’approbation et le paiement du supplément par le client.');
+    }
 
     const data: any = { status: dto.status };
     if (dto.status === 'PICKED_UP') data.pickedUpAt = new Date();
@@ -582,7 +964,7 @@ export class DeliveryService {
 
     this.tracking.emitStatusChange(deliveryId, updated.status);
 
-    return updated;
+    return this.omitDeliveryOtpFields(updated);
   }
 
   /** Ping périodique (toutes les 10-15s côté app livreur) — alimente le tracking live */
@@ -644,10 +1026,25 @@ export class DeliveryService {
       : order.subOrders.filter((so) => myStoreIds.has(so.storeId));
 
     const subOrderIds = visibleSubOrders.map((so) => so.id);
-    return this.prisma.delivery.findMany({
+    const deliveries = await this.prisma.delivery.findMany({
       where: { subOrderId: { in: subOrderIds } },
-      include: { agent: { include: { user: { select: { fullName: true } } } } },
+      include: {
+        agent: { include: { user: { select: { fullName: true, phone: true } } } },
+        trackingPings: { orderBy: { recordedAt: 'asc' }, take: 500 },
+        subOrder: {
+          include: {
+            store: { select: { storeName: true, city: true } },
+            order: {
+              include: {
+                deliveryAddress: true,
+                paymentTransactions: { select: { methodCode: true, status: true } },
+              },
+            },
+          },
+        },
+      },
     });
+    return deliveries.map((delivery) => this.omitDeliveryOtpFields(delivery));
   }
 
   async getTracking(user: AuthenticatedUser, deliveryId: string) {
@@ -674,6 +1071,31 @@ export class DeliveryService {
     if (dto.proofType === 'OTP_CODE' && !dto.otpValue) {
       throw new BadRequestException('Le code OTP est requis');
     }
+    if (dto.proofType === 'OTP_CODE') {
+      if (
+        !delivery.deliveryOtpHash ||
+        !delivery.deliveryOtpExpiresAt ||
+        delivery.deliveryOtpExpiresAt <= new Date()
+      ) {
+        throw new BadRequestException('Le code de remise est absent ou expiré. Utilisez une autre preuve.');
+      }
+      if (delivery.deliveryOtpAttempts >= DELIVERY_OTP_MAX_ATTEMPTS) {
+        throw new BadRequestException('Le nombre de tentatives de vérification du code est dépassé.');
+      }
+      const attempt = await this.prisma.delivery.updateMany({
+        where: {
+          id: deliveryId,
+          deliveryOtpAttempts: { lt: DELIVERY_OTP_MAX_ATTEMPTS },
+        },
+        data: { deliveryOtpAttempts: { increment: 1 } },
+      });
+      if (attempt.count !== 1) {
+        throw new BadRequestException('Le nombre de tentatives de vérification du code est dépassé.');
+      }
+      if (!(await bcrypt.compare(dto.otpValue!, delivery.deliveryOtpHash))) {
+        throw new BadRequestException('Le code de remise est incorrect.');
+      }
+    }
     let cleanProofUrl: string | undefined;
     if (dto.proofType !== 'OTP_CODE' && dto.fileUrl) {
       const trimmed = dto.fileUrl.trim();
@@ -696,14 +1118,20 @@ export class DeliveryService {
           deliveryId,
           type: dto.proofType,
           fileUrl: cleanProofUrl,
-          otpValue: dto.otpValue,
+          otpValue: null,
           verifiedAt: deliveredAt,
         },
       });
 
       const updatedDelivery = await tx.delivery.update({
         where: { id: deliveryId },
-        data: { status: 'DELIVERED', deliveredAt, finalFee: delivery.estimatedFee },
+        data: {
+          status: 'DELIVERED',
+          deliveredAt,
+          finalFee: delivery.estimatedFee,
+          deliveryOtpHash: null,
+          deliveryOtpExpiresAt: null,
+        },
       });
 
       await tx.orderSubOrder.update({
@@ -775,6 +1203,32 @@ export class DeliveryService {
       })
       .catch(() => {});
 
+    try {
+      const customer = await this.prisma.user.findUnique({
+        where: { id: delivery.subOrder.order.customerId },
+        select: { fullName: true, phone: true },
+      });
+      if (customer?.phone) {
+        const orderNumber = delivery.subOrder.order.orderNumber;
+        const fallbackText = `La commande ${orderNumber} vient d’être remise. Merci d’avoir choisi ZandoGo.`;
+        const smsResult = await this.assistant.sendContextualSms({
+          to: customer.phone,
+          notificationKey: 'DELIVERY_COMPLETED_CLIENT',
+          scenario: 'DELIVERY_COMPLETED',
+          recipientRole: 'CLIENT',
+          recipientName: customer.fullName || undefined,
+          facts: { orderNumber, deliveryStatus: 'Remise au client' },
+          requiredTokens: [orderNumber],
+          fallbackText,
+        });
+        if (!smsResult.sent) {
+          this.logger.warn(`SMS de livraison terminée non accepté (${smsResult.status}).`);
+        }
+      }
+    } catch (err) {
+      this.logger.warn(`SMS de livraison terminée non envoyé (${String(err)}).`);
+    }
+
     await this.audit.log({
       actorUserId: user.id,
       action: 'delivery.complete',
@@ -783,6 +1237,6 @@ export class DeliveryService {
       afterState: { deliveredAt, proofType: dto.proofType },
     });
 
-    return result;
+    return this.omitDeliveryOtpFields(result);
   }
 }

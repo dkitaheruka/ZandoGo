@@ -20,7 +20,7 @@ import { api } from '../lib/api';
 import { buildFallbackInvoiceFromOrder, downloadOfficialInvoicePdf } from '../lib/invoice-pdf';
 import { useStore } from '../lib/store-context';
 import { useAuth } from '../lib/auth-context';
-import { CardPaymentForm } from '../components/CardPaymentForm';
+import { StripePaymentForm } from '../components/StripePaymentForm';
 import {
   PaymentMethodSelector,
   PaymentOperatorBadge,
@@ -205,7 +205,7 @@ export function CheckoutPage() {
 
   const txFeePercent =
     method === 'CASH_ON_DELIVERY' ? 0 : Number(pricing?.paymentTransactionFeePercent ?? 3.5);
-  const txFeeAmount = Number(((orderTotal * txFeePercent) / 100).toFixed(2));
+  const txFeeAmount = Number((orderTotal * (txFeePercent / 100)).toFixed(2));
   const exactDebitedTotal = Number((orderTotal + txFeeAmount).toFixed(2));
 
   async function handleConfirmAddress() {
@@ -933,7 +933,7 @@ export function CheckoutPage() {
                 </p>
                 <p className="text-xs text-encre/60">
                   Commande {orderNumber || ''} ·{' '}
-                  {noDeliveryNeeded ? 'Téléchargement instantané ($0 frais)' : `Frais course : $${orderDeliveryFee.toFixed(2)} (${distanceKm} km)`}
+                  {noDeliveryNeeded ? 'Téléchargement instantané ($0 frais)' : `Frais course : $${orderDeliveryFee.toFixed(2)} (${distanceKm} km estimés à vol d’oiseau)`}
                 </p>
               </div>
               <span className="text-[11px] font-mono text-encre/70 tabular-nums">
@@ -961,7 +961,7 @@ export function CheckoutPage() {
             </div>
           </div>
 
-          {/* Pre-payment Driver Negotiation + Google Maps Location Sharing */}
+          {/* Pre-payment driver negotiation and delivery destination */}
           {!noDeliveryNeeded && deliveryConvId && (
             <div className="p-5 rounded-card bg-nuit text-brume border border-white/10 space-y-4 shadow-md">
               <div className="flex items-start justify-between gap-3">
@@ -971,7 +971,7 @@ export function CheckoutPage() {
                     <span>Optionnel — Avant paiement</span>
                   </span>
                   <h3 className="font-display font-bold text-sm text-brume mt-0.5">
-                    Discuter le prix de livraison & envoyer votre Google Maps au livreur
+                    Discuter le prix de livraison & définir la destination Maps
                   </h3>
                 </div>
                 <button
@@ -983,11 +983,14 @@ export function CheckoutPage() {
                 </button>
               </div>
 
-              {/* Share Google Maps Position */}
+              {/* Set the delivery destination */}
               <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2.5 text-xs">
                 <p className="font-semibold text-brume flex items-center gap-1.5">
                   <MapPin className="w-3.5 h-3.5 text-seve" />
-                  <span>1. Envoyer votre localisation Google Maps ({distanceKm} km estimés)</span>
+                  <span>1. Définir votre point de destination Google Maps ({distanceKm} km estimés à vol d’oiseau)</span>
+                </p>
+                <p className="text-[11px] text-brume/60">
+                  Le livreur reçoit un itinéraire complet vers ce point; votre position n’est pas suivie en continu.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <input
@@ -1004,7 +1007,7 @@ export function CheckoutPage() {
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-seve hover:bg-seve/90 text-brume font-display font-bold text-xs transition"
                   >
                     <Navigation className="w-3.5 h-3.5" />
-                    <span>{mapsLinkInput.trim() ? 'Envoyer ce lien Maps' : 'Envoyer mon GPS'}</span>
+                    <span>{mapsLinkInput.trim() ? 'Définir ce point Maps' : 'Utiliser ma position actuelle'}</span>
                   </button>
                 </div>
               </div>
@@ -1111,7 +1114,7 @@ export function CheckoutPage() {
           {message && <p className="text-xs text-wax font-medium">{message}</p>}
 
           {clientSecret ? (
-            <CardPaymentForm
+            <StripePaymentForm
               clientSecret={clientSecret}
               returnUrl={`${window.location.origin}/orders`}
               onError={setMessage}

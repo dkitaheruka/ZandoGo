@@ -708,7 +708,7 @@ export function VendorOrdersPage() {
                                                   <span className="block text-[11px] text-encre/55">{agent.vehicleType}</span>
                                                 </span>
                                                 <span className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-seve">
-                                                  <MapPin className="h-3.5 w-3.5" /> {agent.distanceKm} km
+                                                  <MapPin className="h-3.5 w-3.5" /> {agent.distanceKm} km à vol d’oiseau
                                                 </span>
                                               </button>
                                             ))

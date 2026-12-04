@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, forwardRef, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, ForbiddenException, forwardRef, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Currency, PayoutStatus, RoleName } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -6,6 +6,7 @@ import { AuditService } from '../../common/audit/audit.service';
 import { resolveVendorSettlementEligibility } from '../../common/commerce-rules';
 import { getPrimaryAppUrl } from '../../common/security-rules';
 import { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
+import { AssistantService } from '../assistant/assistant.service';
 import { FinanceService } from '../finance/finance.service';
 import { MaishaPayService } from '../payments/maishapay.service';
 import { RequestPayoutDto } from './dto/request-payout.dto';
@@ -14,11 +15,14 @@ const RETENTION_HOURS = 48; // règle de gestion par défaut : 48h à compter du
 
 @Injectable()
 export class WalletsService {
+  private readonly logger = new Logger(WalletsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly config: ConfigService,
     private readonly finance: FinanceService,
+    private readonly assistant: AssistantService,
     @Inject(forwardRef(() => MaishaPayService))
     private readonly maishaPay: MaishaPayService,
   ) {}
@@ -33,23 +37,33 @@ export class WalletsService {
     status: 'LOCKED' | 'AVAILABLE' | 'HELD_FOR_DISPUTE',
     availableAt: Date | null,
   ) {
-    const wallet = await tx.wallet.findUnique({ where: { id: walletId } });
-    if (!wallet) throw new NotFoundException('Wallet introuvable');
-
     const delta = type === 'CREDIT' ? amount : -amount;
-    const balanceAfter = Number(wallet.balance) + delta;
-    if (type === 'DEBIT' && referenceType === 'WITHDRAWAL' && balanceAfter < 0) {
-      throw new BadRequestException('Solde insuffisant pour effectuer ce retrait');
+    let updatedWallet: { currency: Currency; balance: unknown } | null;
+    if (type === 'DEBIT' && referenceType === 'WITHDRAWAL') {
+      const updated = await tx.wallet.updateMany({
+        where: { id: walletId, balance: { gte: amount } },
+        data: { balance: { decrement: amount } },
+      });
+      if (updated.count === 0) {
+        throw new BadRequestException('Solde insuffisant pour effectuer ce retrait');
+      }
+      updatedWallet = await tx.wallet.findUnique({ where: { id: walletId } });
+    } else {
+      updatedWallet = await tx.wallet.update({
+        where: { id: walletId },
+        data: { balance: { increment: delta } },
+      });
     }
+    if (!updatedWallet) throw new NotFoundException('Wallet introuvable');
 
-    await tx.wallet.update({ where: { id: walletId }, data: { balance: balanceAfter } });
+    const balanceAfter = Number(updatedWallet.balance);
 
     return tx.walletTransaction.create({
       data: {
         walletId,
         type,
         amount,
-        currency: wallet.currency,
+        currency: updatedWallet.currency,
         referenceType,
         referenceId,
         status,
@@ -88,11 +102,11 @@ export class WalletsService {
   async creditDeliveryAgentFunds(agentId: string, deliveryId: string, amount: number) {
     if (!Number.isFinite(amount) || amount <= 0) return null;
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const existing = await tx.walletTransaction.findFirst({
         where: { referenceType: 'DELIVERY_FEE', referenceId: deliveryId },
       });
-      if (existing) return existing;
+      if (existing) return { transaction: existing, created: false };
 
       const wallet = await tx.wallet.upsert({
         where: {
@@ -111,17 +125,56 @@ export class WalletsService {
         },
       });
 
-      return this.writeLedgerEntry(
-        tx,
-        wallet.id,
-        'CREDIT',
-        Number(amount.toFixed(2)),
-        'DELIVERY_FEE',
-        deliveryId,
-        'AVAILABLE',
-        null,
-      );
+      return {
+        transaction: await this.writeLedgerEntry(
+          tx,
+          wallet.id,
+          'CREDIT',
+          Number(amount.toFixed(2)),
+          'DELIVERY_FEE',
+          deliveryId,
+          'AVAILABLE',
+          null,
+        ),
+        created: true,
+      };
     });
+
+    if (result.created) {
+      try {
+        const [agent, delivery] = await Promise.all([
+          this.prisma.deliveryAgent.findUnique({
+            where: { id: agentId },
+            include: { user: { select: { fullName: true, phone: true } } },
+          }),
+          this.prisma.delivery.findUnique({
+            where: { id: deliveryId },
+            include: { subOrder: { include: { order: { select: { orderNumber: true } } } } },
+          }),
+        ]);
+        if (agent?.user.phone && delivery) {
+          const amountLabel = `${Number(amount.toFixed(2)).toFixed(2)} ${result.transaction.currency}`;
+          const orderNumber = delivery.subOrder.order.orderNumber;
+          await this.notifyTransactionSms(
+            {
+              to: agent.user.phone,
+              notificationKey: 'DELIVERY_FEE_CREDITED_DELIVERY',
+              scenario: 'DELIVERY_FEE_CREDITED',
+              recipientRole: 'DELIVERY',
+              recipientName: agent.user.fullName || undefined,
+              facts: { orderNumber, amountLabel, walletStatus: 'Disponible' },
+              requiredTokens: [orderNumber, amountLabel],
+              fallbackText: `Frais de livraison de ${amountLabel} pour la commande ${orderNumber} ajoutés à votre portefeuille. Le montant est disponible.`,
+            },
+            'crédit livreur',
+          );
+        }
+      } catch (err) {
+        this.logger.warn(`Notification du crédit livreur non envoyée (${String(err)}).`);
+      }
+    }
+
+    return result.transaction;
   }
 
   private async creditSubOrderIdempotent(subOrderId: string, anchorDate: Date) {
@@ -134,7 +187,10 @@ export class WalletsService {
 
     const subOrder = await this.prisma.orderSubOrder.findUnique({
       where: { id: subOrderId },
-      include: { order: true, store: true },
+      include: {
+        order: true,
+        store: { include: { owner: { select: { fullName: true, phone: true } } } },
+      },
     });
     if (!subOrder) throw new NotFoundException('Sous-commande introuvable');
 
@@ -155,7 +211,7 @@ export class WalletsService {
       storePayoutBlocked: Boolean(subOrder.store.payoutBlocked),
       hasOpenDispute: Boolean(openDispute),
       globalImmediateWithdrawal: Boolean(pricing.allowImmediateVendorWithdrawal),
-      storeImmediateWithdrawal: Boolean((storeImmediateSetting?.value as { enabled?: boolean } | null)?.enabled),
+      storeImmediateWithdrawal: (storeImmediateSetting?.value as { enabled?: boolean } | null)?.enabled,
     });
 
     const vendorAmount = Math.max(0, Number(subOrder.subtotal) - Number(subOrder.commissionAmount));
@@ -163,11 +219,11 @@ export class WalletsService {
       ? anchorDate
       : new Date(anchorDate.getTime() + RETENTION_HOURS * 60 * 60 * 1000);
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const again = await tx.walletTransaction.findFirst({
         where: { referenceType: 'ORDER_PAYOUT', referenceId: subOrderId },
       });
-      if (again) return again;
+      if (again) return { transaction: again, created: false };
 
       const vendorWallet = await tx.wallet.upsert({
         where: {
@@ -203,7 +259,7 @@ export class WalletsService {
         },
       });
 
-      await this.writeLedgerEntry(
+      const vendorTransaction = await this.writeLedgerEntry(
         tx,
         vendorWallet.id,
         'CREDIT',
@@ -224,7 +280,134 @@ export class WalletsService {
         'AVAILABLE',
         null,
       );
+
+      return { transaction: vendorTransaction, created: true };
     });
+
+    if (result.created && vendorAmount > 0 && subOrder.store.owner.phone) {
+      const amountLabel = `${vendorAmount.toFixed(2)} ${subOrder.order.currency}`;
+      const settlementLabel =
+        settlement.initialTxStatus === 'AVAILABLE'
+          ? 'disponible immédiatement'
+          : settlement.initialTxStatus === 'HELD_FOR_DISPUTE'
+            ? 'retenu pendant l’examen du litige'
+            : 'protégé pendant 48 heures';
+      await this.notifyTransactionSms(
+        {
+          to: subOrder.store.owner.phone,
+          notificationKey: 'VENDOR_ORDER_CREDITED_VENDOR',
+          scenario: 'VENDOR_ORDER_CREDITED',
+          recipientRole: 'VENDOR',
+          recipientName: subOrder.store.owner.fullName || undefined,
+          facts: {
+            orderNumber: subOrder.order.orderNumber,
+            storeName: subOrder.store.storeName,
+            amountLabel,
+            settlementStatus: settlementLabel,
+          },
+          requiredTokens: [subOrder.order.orderNumber, amountLabel],
+          fallbackText: `Votre vente de ${amountLabel} pour la commande ${subOrder.order.orderNumber} est créditée et ${settlementLabel}.`,
+        },
+        'crédit vendeur',
+      );
+    }
+
+    return result.transaction;
+  }
+
+  private async notifyTransactionSms(
+    params: Parameters<AssistantService['sendContextualSms']>[0],
+    eventLabel: string,
+  ) {
+    try {
+      const result = await this.assistant.sendContextualSms(params);
+      if (!result.sent) {
+        this.logger.warn(`SMS ${eventLabel} non accepté (${result.status}).`);
+      }
+    } catch (err) {
+      this.logger.warn(`SMS ${eventLabel} non envoyé (${String(err)}).`);
+    }
+  }
+
+  private async getPayoutRecipient(ownerType: 'VENDOR' | 'DELIVERY_AGENT', ownerId: string) {
+    if (ownerType === 'VENDOR') {
+      const store = await this.prisma.vendorStore.findUnique({
+        where: { id: ownerId },
+        include: { owner: { select: { fullName: true, phone: true } } },
+      });
+      if (!store) return null;
+      return {
+        role: 'VENDOR' as const,
+        phone: store.owner.phone,
+        name: store.owner.fullName,
+        label: store.storeName,
+      };
+    }
+
+    const agent = await this.prisma.deliveryAgent.findUnique({
+      where: { id: ownerId },
+      include: { user: { select: { fullName: true, phone: true } } },
+    });
+    if (!agent) return null;
+    return {
+      role: 'DELIVERY' as const,
+      phone: agent.user.phone,
+      name: agent.user.fullName,
+      label: 'livreur',
+    };
+  }
+
+  private async notifyPayoutSms(
+    ownerType: 'VENDOR' | 'DELIVERY_AGENT',
+    ownerId: string,
+    payoutId: string,
+    amount: number,
+    currency: string,
+    status: 'REQUESTED' | 'APPROVED' | 'PAID' | 'REJECTED',
+  ) {
+    try {
+      const recipient = await this.getPayoutRecipient(ownerType, ownerId);
+      if (!recipient?.phone) return;
+      const isRequest = status === 'REQUESTED';
+      const notificationKey =
+        recipient.role === 'VENDOR'
+          ? isRequest
+            ? 'PAYOUT_REQUESTED_VENDOR'
+            : 'PAYOUT_STATUS_VENDOR'
+          : isRequest
+            ? 'PAYOUT_REQUESTED_DELIVERY'
+            : 'PAYOUT_STATUS_DELIVERY';
+      const amountLabel = `${Number(amount).toFixed(2)} ${currency}`;
+      const payoutReference = payoutId.slice(-8).toUpperCase();
+      const statusText: Record<typeof status, string> = {
+        REQUESTED: 'reçu et en cours de traitement',
+        APPROVED: 'approuvé et en cours de traitement',
+        PAID: 'payé',
+        REJECTED: 'rejeté; le montant a été recrédité sur votre portefeuille',
+      };
+      await this.notifyTransactionSms(
+        {
+          to: recipient.phone,
+          notificationKey,
+          scenario: isRequest ? 'PAYOUT_REQUESTED' : 'PAYOUT_STATUS',
+          recipientRole: recipient.role,
+          recipientName: recipient.name || undefined,
+          facts: {
+            recipientType: recipient.label,
+            amountLabel,
+            payoutReference,
+            payoutStatus: statusText[status],
+          },
+          requiredTokens: [amountLabel, payoutReference],
+          fallbackText: isRequest
+            ? `Votre demande de retrait de ${amountLabel} (réf ${payoutReference}) est reçue et en cours de traitement.`
+            : `Retrait de ${amountLabel} (réf ${payoutReference}) : ${statusText[status]}.`,
+        },
+        `statut retrait ${status.toLowerCase()}`,
+      );
+    } catch (err) {
+      this.logger.warn(`Notification du retrait ${payoutId} non envoyée (${String(err)}).`);
+    }
   }
 
   /**
@@ -430,9 +613,11 @@ export class WalletsService {
         }
       }
 
+      const storeImmediateWithdrawal = (immediateSetting?.value as { enabled?: boolean } | null)?.enabled;
       const immediateWithdrawalAuthorized =
-        Boolean(pricing.allowImmediateVendorWithdrawal) ||
-        Boolean((immediateSetting?.value as { enabled?: boolean } | null)?.enabled);
+        typeof storeImmediateWithdrawal === 'boolean'
+          ? storeImmediateWithdrawal
+          : Boolean(pricing.allowImmediateVendorWithdrawal);
 
       return {
         storeId,
@@ -638,8 +823,21 @@ export class WalletsService {
     }
 
     const wallet = await this.assertOwnership(user, targetWalletId);
+    if (wallet.ownerType === 'PLATFORM') {
+      throw new ForbiddenException('Les retraits sont réservés aux portefeuilles vendeur et livreur.');
+    }
     const payoutAmount = requestedAmount;
     const payoutDestination = dto.destination?.trim() || dto.phoneNumber?.trim() || undefined;
+    const payoutOperator = dto.operator?.trim() || dto.method;
+    const isMobileMoneyPayout = /AIRTEL|ORANGE|MPESA|M-PESA|VODACOM|MTN|AFRICELL/i.test(
+      payoutOperator,
+    );
+    const b2cPhone = isMobileMoneyPayout
+      ? dto.phoneNumber?.trim() || payoutDestination || dto.method.match(/\+?\d[\d\s-]{7,14}/)?.[0]
+      : undefined;
+    if (isMobileMoneyPayout && !b2cPhone) {
+      throw new BadRequestException('Le numéro du bénéficiaire Mobile Money est requis.');
+    }
     const pricing = await this.finance.getPlatformPricing();
     let immediateAuthorized = Boolean(pricing.allowImmediateVendorWithdrawal);
 
@@ -670,12 +868,18 @@ export class WalletsService {
       const storeImmediateSetting = await this.prisma.platformSetting.findUnique({
         where: { key: `store_immediate_withdrawal:${wallet.ownerId}` },
       });
-      if ((storeImmediateSetting?.value as { enabled?: boolean } | null)?.enabled) {
-        immediateAuthorized = true;
+      const storeImmediateWithdrawal = (
+        storeImmediateSetting?.value as { enabled?: boolean } | null
+      )?.enabled;
+      if (typeof storeImmediateWithdrawal === 'boolean') {
+        immediateAuthorized = storeImmediateWithdrawal;
       }
     }
 
     const payout = await this.prisma.$transaction(async (tx) => {
+      // Serialize withdrawals for this wallet before reading available ledger totals.
+      await tx.$queryRaw`SELECT "id" FROM "wallets" WHERE "id" = ${wallet.id} FOR UPDATE`;
+
       // Si le retrait immédiat est activé par le Super Admin, on libère les crédits en attente (hors litige)
       if (immediateAuthorized && wallet.ownerType === 'VENDOR') {
         await tx.walletTransaction.updateMany({
@@ -738,12 +942,6 @@ export class WalletsService {
     });
 
     const appUrl = getPrimaryAppUrl(this.config.get<string>('APP_URL'));
-    const b2cPhone =
-      dto.phoneNumber ||
-      (payoutDestination && /^\+?\d{9,15}$/.test(payoutDestination.replace(/\s+/g, ''))
-        ? payoutDestination.replace(/\s+/g, '')
-        : undefined) ||
-      dto.method.match(/\+?\d{9,15}/)?.[0];
     let paymentRef: string | undefined;
 
     if (b2cPhone) {
@@ -757,11 +955,19 @@ export class WalletsService {
           description: `Retrait marchand ZandoGo (${wallet.currency})`,
           callbackUrl: `${appUrl}/api/payments/callbacks/gateway`,
         });
-        paymentRef = b2c.transactionId;
-        if (immediateAuthorized || b2c.status === 'SUCCESS') {
+        paymentRef = b2c.raw.simulated || b2c.raw.error ? undefined : b2c.transactionId;
+        if (['FAILED', 'CANCELLED', 'EXPIRED'].includes(b2c.paymentStatus)) {
+          throw new BadGatewayException(
+            `MaishaPay a refusé le transfert (${b2c.paymentStatus}). Le solde sera recrédité.`,
+          );
+        }
+        if (!b2c.raw.simulated) {
           await this.prisma.payoutRequest.update({
             where: { id: payout.id },
-            data: { status: b2c.status === 'SUCCESS' ? 'PAID' : 'APPROVED', processedAt: new Date() },
+            data: {
+              status: b2c.paymentStatus === 'SUCCESS' ? 'PAID' : 'APPROVED',
+              processedAt: new Date(),
+            },
           });
         }
       } catch (err) {
@@ -781,8 +987,28 @@ export class WalletsService {
             null,
           );
         });
+        await this.notifyPayoutSms(
+          wallet.ownerType,
+          wallet.ownerId,
+          payout.id,
+          payoutAmount,
+          wallet.currency,
+          'REJECTED',
+        );
         throw err;
       }
+    }
+
+    const finalPayout = await this.prisma.payoutRequest.findUnique({ where: { id: payout.id } });
+    if (finalPayout) {
+      await this.notifyPayoutSms(
+        wallet.ownerType,
+        wallet.ownerId,
+        payout.id,
+        payoutAmount,
+        wallet.currency,
+        finalPayout.status,
+      );
     }
 
     await this.audit.log({
@@ -887,6 +1113,17 @@ export class WalletsService {
       beforeState: { status: existing.status },
       afterState: { status: updated.status },
     });
+
+    if (existing.wallet.ownerType !== 'PLATFORM') {
+      await this.notifyPayoutSms(
+        existing.wallet.ownerType,
+        existing.wallet.ownerId,
+        payoutId,
+        Number(existing.amount),
+        existing.wallet.currency,
+        updated.status,
+      );
+    }
 
     return {
       id: updated.id,

@@ -114,6 +114,12 @@ export class FinanceService {
           include: { store: { select: { payoutBlocked: true } } },
         });
         if (!sub || sub.store.payoutBlocked) continue;
+        const storeImmediateSetting = await this.prisma.platformSetting.findUnique({
+          where: { key: `store_immediate_withdrawal:${sub.storeId}` },
+        });
+        if ((storeImmediateSetting?.value as { enabled?: boolean } | null)?.enabled === false) {
+          continue;
+        }
         const openDispute = await this.prisma.dispute.findFirst({
           where: {
             orderId: sub.orderId,

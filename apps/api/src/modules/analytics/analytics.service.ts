@@ -86,14 +86,34 @@ export class AnalyticsService {
 
   async getAdminAnalytics() {
     const [orders, stores, disputes, pricing, txs] = await Promise.all([
-      this.prisma.order.findMany({ orderBy: { createdAt: 'asc' } }),
+      this.prisma.order.findMany({
+        include: {
+          deliveryAddress: true,
+          subOrders: { include: { store: true } },
+        },
+        orderBy: { createdAt: 'asc' },
+      }),
       this.prisma.vendorStore.findMany(),
       this.prisma.dispute.findMany(),
       this.finance.getPlatformPricing(),
       this.prisma.paymentTransaction.findMany(),
     ]);
 
-    const grossVolumeUsd = orders.reduce((s, o) => s + Number(o.total || 0), 0);
+    const successfulOrderIds = new Set(
+      txs.filter((transaction) => transaction.status === 'SUCCESS').map((transaction) => transaction.orderId),
+    );
+    const paidOrders = orders.filter(
+      (order) =>
+        successfulOrderIds.has(order.id) &&
+        order.status !== 'CANCELLED' &&
+        order.status !== 'REFUNDED',
+    );
+    const grossVolumeUsd = paidOrders.reduce((s, o) => s + Number(o.total || 0), 0);
+    const platformCommissionEarnedUsd = paidOrders.reduce(
+      (sum, order) =>
+        sum + order.subOrders.reduce((orderSum, subOrder) => orderSum + Number(subOrder.commissionAmount || 0), 0),
+      0,
+    );
     const txFeeRate = Number(pricing.paymentTransactionFeePercent ?? 3.5) / 100;
     const totalTransactionFeesUsd = Number(
       txs
@@ -102,22 +122,76 @@ export class AnalyticsService {
         .toFixed(2),
     );
 
+    const operatorLabels: Record<string, string> = {
+      MOBILE_MONEY_MPESA: 'M-Pesa',
+      MOBILE_MONEY_AIRTEL: 'Airtel Money',
+      MOBILE_MONEY_ORANGE: 'Orange Money',
+      MOBILE_MONEY_MTN: 'MTN MoMo',
+      CARD_STRIPE: 'Carte bancaire',
+    };
     const operatorCounts: Record<string, { label: string; count: number; volumeUsd: number }> = {};
-    txs.forEach((t) => {
-      const key = t.methodCode;
-      if (!operatorCounts[key]) {
-        operatorCounts[key] = { label: key, count: 0, volumeUsd: 0 };
+    txs
+      .filter((transaction) => transaction.status === 'SUCCESS' && transaction.methodCode !== 'CASH_ON_DELIVERY')
+      .forEach((t) => {
+        const key = t.methodCode;
+        if (!operatorCounts[key]) {
+          operatorCounts[key] = { label: operatorLabels[key] || key, count: 0, volumeUsd: 0 };
+        }
+        operatorCounts[key].count += 1;
+        operatorCounts[key].volumeUsd = Number(
+          (operatorCounts[key].volumeUsd + Number(t.amount)).toFixed(2),
+        );
+      });
+
+    const today = new Date();
+    today.setUTCHours(0, 0, 0, 0);
+    const weekly = Array.from({ length: 7 }, (_, index) => {
+      const date = new Date(today);
+      date.setUTCDate(today.getUTCDate() - (6 - index));
+      return {
+        dateKey: date.toISOString().slice(0, 10),
+        label: date.toLocaleDateString('fr-FR', { weekday: 'short', timeZone: 'UTC' }),
+        revenueUsd: 0,
+        ordersCount: 0,
+      };
+    });
+    const weeklyByDate = new Map(weekly.map((day) => [day.dateKey, day]));
+    const paymentDateByOrder = new Map<string, Date>();
+    txs.forEach((transaction) => {
+      if (transaction.status !== 'SUCCESS' || !transaction.confirmedAt) return;
+      const current = paymentDateByOrder.get(transaction.orderId);
+      if (!current || transaction.confirmedAt > current) {
+        paymentDateByOrder.set(transaction.orderId, transaction.confirmedAt);
       }
-      operatorCounts[key].count += 1;
-      operatorCounts[key].volumeUsd = Number((operatorCounts[key].volumeUsd + Number(t.amount)).toFixed(2));
+    });
+    paidOrders.forEach((order) => {
+      const paidAt = order.paidAt ?? paymentDateByOrder.get(order.id) ?? order.createdAt;
+      const day = weeklyByDate.get(paidAt.toISOString().slice(0, 10));
+      if (!day) return;
+      day.revenueUsd = Number((day.revenueUsd + Number(order.total || 0)).toFixed(2));
+      day.ordersCount += 1;
     });
 
-    const days = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
-    const weekly = days.map((label) => ({ label, revenueUsd: 0, ordersCount: 0 }));
-    orders.forEach((o) => {
-      const idx = (o.createdAt.getDay() + 6) % 7;
-      weekly[idx].revenueUsd = Number((weekly[idx].revenueUsd + Number(o.total || 0)).toFixed(2));
-      weekly[idx].ordersCount += 1;
+    const storeSales = new Map<
+      string,
+      { label: string; revenueUsd: number; ordersCount: number }
+    >();
+    const regions = new Map<string, number>();
+    paidOrders.forEach((order) => {
+      order.subOrders.forEach((subOrder) => {
+        const sale = storeSales.get(subOrder.storeId) || {
+          label: subOrder.store.storeName,
+          revenueUsd: 0,
+          ordersCount: 0,
+        };
+        sale.revenueUsd = Number((sale.revenueUsd + Number(subOrder.subtotal || 0)).toFixed(2));
+        sale.ordersCount += 1;
+        storeSales.set(subOrder.storeId, sale);
+      });
+
+      const address = order.deliveryAddress;
+      const region = [address?.ville, address?.commune].filter(Boolean).join(', ') || 'Non renseignée';
+      regions.set(region, (regions.get(region) || 0) + 1);
     });
 
     return {
@@ -129,10 +203,17 @@ export class AnalyticsService {
         openDisputes: disputes.filter((d) => d.status === 'OPEN').length,
         paymentTransactionFeePercent: pricing.paymentTransactionFeePercent,
         totalTransactionFeesUsd,
+        platformCommissionEarnedUsd: Number(platformCommissionEarnedUsd.toFixed(2)),
         allowImmediateVendorWithdrawal: pricing.allowImmediateVendorWithdrawal,
       },
-      revenueSeries: weekly,
-      paymentMethods: Object.values(operatorCounts),
+      revenueSeries: weekly.map(({ dateKey: _dateKey, ...day }) => day),
+      paymentMethods: Object.values(operatorCounts).sort((a, b) => b.volumeUsd - a.volumeUsd),
+      storeRevenueSeries: Array.from(storeSales.values())
+        .sort((a, b) => b.revenueUsd - a.revenueUsd)
+        .slice(0, 6),
+      regionalBreakdown: Array.from(regions, ([label, value]) => ({ label, value }))
+        .sort((a, b) => b.value - a.value)
+        .slice(0, 8),
       topStores: stores
         .slice(0, 6)
         .map((s) => ({

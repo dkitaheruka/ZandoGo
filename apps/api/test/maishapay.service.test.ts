@@ -10,6 +10,107 @@ afterEach(() => {
 });
 
 describe('MaishaPay two-key configuration', () => {
+  it('sends B2C transfers with the documented fields and normalizes recipient details', async () => {
+    let requestInit: RequestInit | undefined;
+    let requestUrl = '';
+    globalThis.fetch = async (input, init) => {
+      requestUrl = String(input);
+      requestInit = init;
+      return new Response(
+        JSON.stringify({
+          status: 'success',
+          data: { transaction_id: 7123, payment_status: 'PROCESSING' },
+        }),
+        { status: 200 },
+      );
+    };
+
+    const service = new MaishaPayService(
+      new ConfigService({
+        NODE_ENV: 'production',
+        MAISHAPAY_API_KEY: 'public-key',
+        MAISHAPAY_SECRET_KEY: 'secret-key',
+      }),
+    );
+    const result = await service.initiateB2cTransfer({
+      amount: 250000,
+      currency: 'CDF',
+      recipientPhone: '0812345678',
+      operator: 'Airtel Money RDC',
+      reference: 'SALARY-001',
+      description: 'Salaire',
+      callbackUrl: 'https://example.test/api/payments/callbacks/gateway',
+    });
+
+    expect(requestUrl).toBe('https://marchand.maishapay.online/api/b2c/transfer');
+    expect(new Headers(requestInit?.headers).get('authorization')).toBe('Bearer public-key');
+    expect(JSON.parse(String(requestInit?.body))).toEqual({
+      amount: 250000,
+      currency: 'CDF',
+      recipient_phone: '+243812345678',
+      operator: 'airtel',
+      reference: 'SALARY-001',
+      description: 'Salaire',
+      callback_url: 'https://example.test/api/payments/callbacks/gateway',
+    });
+    expect(result.transactionId).toBe('7123');
+    expect(result.paymentStatus).toBe('PROCESSING');
+  });
+
+  it('surfaces rejected B2C transfers instead of reporting them as pending', async () => {
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({ errors: { message: 'Insufficient balance' } }),
+        { status: 400 },
+      );
+    const service = new MaishaPayService(
+      new ConfigService({
+        NODE_ENV: 'production',
+        MAISHAPAY_API_KEY: 'public-key',
+        MAISHAPAY_SECRET_KEY: 'secret-key',
+      }),
+    );
+
+    await expect(
+      service.initiateB2cTransfer({
+        amount: 10,
+        currency: 'CDF',
+        recipientPhone: '+243812345678',
+        operator: 'mpesa',
+        reference: 'payout-1',
+        description: 'Retrait',
+        callbackUrl: 'https://example.test/callback',
+      }),
+    ).rejects.toThrow('Insufficient balance');
+  });
+
+  it('rejects invalid B2C phones and operators rather than defaulting to M-Pesa', async () => {
+    const service = new MaishaPayService(new ConfigService({}));
+
+    await expect(
+      service.initiateB2cTransfer({
+        amount: 10,
+        currency: 'CDF',
+        recipientPhone: 'invalid',
+        operator: 'Airtel',
+        reference: 'payout-1',
+        description: 'Retrait',
+        callbackUrl: 'https://example.test/callback',
+      }),
+    ).rejects.toThrow('numéro');
+    await expect(
+      service.initiateB2cTransfer({
+        amount: 10,
+        currency: 'CDF',
+        recipientPhone: '+243812345678',
+        operator: 'Unknown operator',
+        reference: 'payout-1',
+        description: 'Retrait',
+        callbackUrl: 'https://example.test/callback',
+      }),
+    ).rejects.toThrow('Opérateur');
+  });
+
   it('uses the public key as bearer auth and sends both keys in live mode', async () => {
     let requestInit: RequestInit | undefined;
     globalThis.fetch = async (_input, init) => {

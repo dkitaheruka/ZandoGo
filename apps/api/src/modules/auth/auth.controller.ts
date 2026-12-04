@@ -14,6 +14,7 @@ import { Request, Response } from 'express';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
+import { GoogleLoginDto } from './dto/google-login.dto';
 import { ForgotPasswordDto, ResetPasswordDto, VerifyOtpDto } from './dto/password-otp.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { JwtRefreshGuard } from './guards/jwt-refresh.guard';
@@ -45,12 +46,13 @@ export class AuthController {
     @Ip() ip: string,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const { accessToken, refreshToken, verificationPending, devOtpPreview } =
+    const { accessToken, refreshToken, verificationPending, verificationDelivery, devOtpPreview } =
       await this.authService.register(dto, ip);
     res.cookie('refresh_token', refreshToken, REFRESH_COOKIE_OPTIONS);
     return {
       accessToken,
       verificationPending,
+      verificationDelivery,
       ...(devOtpPreview ? { devOtpPreview } : {}),
     };
   }
@@ -64,6 +66,19 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const { accessToken, refreshToken } = await this.authService.login(dto, ip);
+    res.cookie('refresh_token', refreshToken, REFRESH_COOKIE_OPTIONS);
+    return { accessToken };
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('google')
+  @HttpCode(HttpStatus.OK)
+  async loginWithGoogle(
+    @Body() dto: GoogleLoginDto,
+    @Ip() ip: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { accessToken, refreshToken } = await this.authService.loginWithGoogle(dto.credential, ip);
     res.cookie('refresh_token', refreshToken, REFRESH_COOKIE_OPTIONS);
     return { accessToken };
   }

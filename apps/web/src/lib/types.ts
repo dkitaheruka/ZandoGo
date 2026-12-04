@@ -212,8 +212,16 @@ export interface DeliveryJob {
   id: string;
   status: 'AWAITING_ASSIGNMENT' | 'ASSIGNED' | 'PICKED_UP' | 'IN_TRANSIT' | 'DELIVERED' | 'FAILED';
   estimatedFee: string | number;
+  basePaidFee: string | number;
   negotiatedFeeUsd?: number;
-  feeNegotiationStatus?: 'NONE' | 'PENDING_DRIVER' | 'COUNTERED' | 'AGREED';
+  feeNegotiationStatus?:
+    | 'NONE'
+    | 'PENDING_DRIVER'
+    | 'COUNTERED'
+    | 'PENDING_CUSTOMER_APPROVAL'
+    | 'PAYMENT_PENDING'
+    | 'REJECTED'
+    | 'AGREED';
   distanceKm?: number;
   pickupLat: number;
   pickupLng: number;
@@ -230,6 +238,7 @@ export interface DeliveryJob {
       id: string;
       orderNumber: string;
       total: string | number;
+      shippingFee: string | number;
       currency: Currency;
       deliveryAddress?: Address;
       paymentTransactions: { methodCode: string; status: string }[];

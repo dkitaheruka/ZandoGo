@@ -15,7 +15,13 @@ export class StripeService {
 
   constructor(private readonly config: ConfigService) {
     const secretKey = config.get<string>('STRIPE_SECRET_KEY')?.trim();
-    this.stripe = secretKey
+    const nonProductionLiveKey =
+      config.get<string>('NODE_ENV') !== 'production' &&
+      /^(?:sk|rk)_live_/.test(secretKey ?? '');
+    if (nonProductionLiveKey) {
+      this.logger.warn('Stripe live credentials are disabled outside production.');
+    }
+    this.stripe = secretKey && !nonProductionLiveKey
       ? new Stripe(secretKey, {
           appInfo: {
             name: 'ZandoGo Marketplace',
@@ -26,7 +32,7 @@ export class StripeService {
   }
 
   isConfigured(): boolean {
-    return Boolean(this.stripe);
+    return Boolean(this.stripe && this.config.get<string>('STRIPE_WEBHOOK_SECRET')?.trim());
   }
 
   private mapStripeError(err: unknown): never {
@@ -52,8 +58,10 @@ export class StripeService {
     customerEmail?: string;
     idempotencyKey?: string;
   }): Promise<Stripe.PaymentIntent> {
-    if (!this.stripe) {
-      throw new ServiceUnavailableException('Le paiement par carte Stripe n’est pas configuré');
+    if (!this.isConfigured()) {
+      throw new ServiceUnavailableException(
+        'Stripe nécessite une clé API compatible avec cet environnement et un secret webhook.',
+      );
     }
     if (!Number.isFinite(params.amount) || params.amount <= 0) {
       throw new BadRequestException('Le montant du paiement doit être supérieur à zéro.');
@@ -102,7 +110,7 @@ export class StripeService {
 
   constructWebhookEvent(rawBody: Buffer, signature: string): Stripe.Event {
     const webhookSecret = this.config.get<string>('STRIPE_WEBHOOK_SECRET')?.trim();
-    if (!this.stripe || !webhookSecret) {
+    if (!this.isConfigured() || !this.stripe || !webhookSecret) {
       throw new ServiceUnavailableException('Le webhook Stripe n’est pas configuré');
     }
     return this.stripe.webhooks.constructEvent(rawBody, signature, webhookSecret);

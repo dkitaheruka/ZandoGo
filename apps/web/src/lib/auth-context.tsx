@@ -5,6 +5,11 @@ import type { User } from './types';
 interface RegisterResult {
   verificationPending?: boolean;
   devOtpPreview?: string;
+  verificationDelivery?: {
+    channel: string;
+    sent: boolean;
+    status: string;
+  };
 }
 
 interface AuthContextValue {
@@ -12,6 +17,7 @@ interface AuthContextValue {
   loading: boolean;
   refreshUser: () => Promise<void>;
   login: (identifier: { email: string } | { phone: string }, password: string) => Promise<void>;
+  loginWithGoogle: (credential: string) => Promise<void>;
   register: (data: RegisterPayload) => Promise<RegisterResult>;
   logout: () => Promise<void>;
 }
@@ -86,6 +92,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [establishSession],
   );
 
+  const loginWithGoogle = useCallback(
+    async (credential: string) => {
+      const { data } = await api.post<{ accessToken: string }>('/auth/google', { credential });
+      await establishSession(data.accessToken);
+    },
+    [establishSession],
+  );
+
   const refreshUser = useCallback(async () => {
     if (!getAccessToken()) return;
     const currentUser = await loadCurrentUser();
@@ -98,11 +112,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         accessToken: string;
         verificationPending?: boolean;
         devOtpPreview?: string;
+        verificationDelivery?: RegisterResult['verificationDelivery'];
       }>('/auth/register', payload);
       await establishSession(data.accessToken);
       return {
         verificationPending: data.verificationPending,
         devOtpPreview: data.devOtpPreview,
+        verificationDelivery: data.verificationDelivery,
       };
     },
     [establishSession],
@@ -118,8 +134,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ user, loading, login, register, logout, refreshUser }),
-    [user, loading, login, register, logout, refreshUser],
+    () => ({ user, loading, login, loginWithGoogle, register, logout, refreshUser }),
+    [user, loading, login, loginWithGoogle, register, logout, refreshUser],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

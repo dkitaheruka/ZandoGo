@@ -37,7 +37,7 @@ export function resolveVendorSettlementEligibility(params: {
   storePayoutBlocked: boolean;
   hasOpenDispute: boolean;
   globalImmediateWithdrawal: boolean;
-  storeImmediateWithdrawal: boolean;
+  storeImmediateWithdrawal?: boolean;
 }): {
   canReleaseImmediately: boolean;
   initialTxStatus: 'AVAILABLE' | 'LOCKED' | 'HELD_FOR_DISPUTE';
@@ -48,7 +48,7 @@ export function resolveVendorSettlementEligibility(params: {
   if (params.storePayoutBlocked) {
     return { canReleaseImmediately: false, initialTxStatus: 'LOCKED' };
   }
-  if (params.globalImmediateWithdrawal || params.storeImmediateWithdrawal) {
+  if (params.storeImmediateWithdrawal ?? params.globalImmediateWithdrawal) {
     return { canReleaseImmediately: true, initialTxStatus: 'AVAILABLE' };
   }
   return { canReleaseImmediately: false, initialTxStatus: 'LOCKED' };

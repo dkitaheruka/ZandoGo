@@ -231,7 +231,11 @@ export function ProfilePage() {
             <button
               type="button"
               onClick={async () => {
-                const { data } = await api.post<{ message?: string; devOtpPreview?: string }>('/auth/resend-otp');
+                const { data } = await api.post<{
+                  message?: string;
+                  devOtpPreview?: string;
+                  sent?: boolean;
+                }>('/auth/resend-otp');
                 if (data?.devOtpPreview) setOtpPreview(data.devOtpPreview);
                 setNotice(data?.message || 'Code OTP renvoyé.');
               }}

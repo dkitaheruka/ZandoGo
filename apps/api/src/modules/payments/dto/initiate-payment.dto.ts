@@ -5,6 +5,10 @@ export class InitiatePaymentDto {
   @IsUUID()
   orderId: string;
 
+  @IsOptional()
+  @IsUUID()
+  deliveryId?: string;
+
   @IsEnum(PaymentMethodCode)
   methodCode: PaymentMethodCode;
 

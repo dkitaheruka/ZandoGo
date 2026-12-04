@@ -1,9 +1,10 @@
 import { FormEvent, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { GoogleLogin, GoogleOAuthProvider } from '@react-oauth/google';
 import { useAuth } from '../lib/auth-context';
 
 export function LoginPage() {
-  const { login } = useAuth();
+  const { login, loginWithGoogle } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -11,6 +12,7 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim();
 
   const redirectTarget =
     searchParams.get('redirect') ||
@@ -91,6 +93,36 @@ export function LoginPage() {
             {loading ? 'Connexion…' : 'Se connecter'}
           </button>
         </form>
+
+        {googleClientId && (
+          <div className="mt-5 border-t border-encre/10 pt-5">
+            <p className="mb-4 text-center text-xs text-encre/55">Ou continuer avec</p>
+            <div className="flex justify-center">
+              <GoogleOAuthProvider clientId={googleClientId}>
+                <GoogleLogin
+                  onSuccess={async ({ credential }) => {
+                    if (!credential) {
+                      setError('Google n’a pas fourni de justificatif de connexion.');
+                      return;
+                    }
+                    setError(null);
+                    setLoading(true);
+                    try {
+                      await loginWithGoogle(credential);
+                      navigate(redirectTarget, { replace: true });
+                    } catch {
+                      setError('Connexion Google impossible. Vérifiez votre compte et réessayez.');
+                    } finally {
+                      setLoading(false);
+                    }
+                  }}
+                  onError={() => setError('Connexion Google annulée ou indisponible.')}
+                  useOneTap={false}
+                />
+              </GoogleOAuthProvider>
+            </div>
+          </div>
+        )}
 
         <p className="mt-6 text-xs text-encre/60 text-center">
           Pas encore de compte ?{' '}

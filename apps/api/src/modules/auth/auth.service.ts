@@ -4,21 +4,28 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  Logger,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { OAuth2Client } from 'google-auth-library';
 import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
 import { RoleName } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../common/audit/audit.service';
 import { LoginAttemptTracker } from '../../common/security-rules';
+import { AfricasTalkingSmsService } from '../realtime/africastalking-sms.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
+import { GoogleLoginDto } from './dto/google-login.dto';
 import { ForgotPasswordDto, ResetPasswordDto } from './dto/password-otp.dto';
 
 const SALT_ROUNDS = 12;
+const PASSWORD_RESET_REQUEST_MESSAGE =
+  'Si un compte correspond à cet identifiant, vous recevrez un code de réinitialisation valable 15 minutes. Si aucun code n’arrive, vérifiez le numéro puis réessayez.';
 
 function expirationSeconds(value: string | undefined, fallback: string): number {
   const duration = value ?? fallback;
@@ -33,14 +40,19 @@ function expirationSeconds(value: string | undefined, fallback: string): number 
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
   private readonly loginTracker = new LoginAttemptTracker(5, 15 * 60 * 1000, 15 * 60 * 1000);
+  private readonly googleClient: OAuth2Client;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
     private readonly config: ConfigService,
     private readonly audit: AuditService,
-  ) {}
+    private readonly sms: AfricasTalkingSmsService,
+  ) {
+    this.googleClient = new OAuth2Client(config.get<string>('GOOGLE_CLIENT_ID'));
+  }
 
   /**
    * Inscription client par défaut. Les rôles VENDOR_OWNER / DELIVERY_AGENT
@@ -85,7 +97,11 @@ export class AuthService {
       include: { roles: true },
     });
 
-    const otpCode = await this.createVerificationCode(user.id, 'VERIFY_ACCOUNT', phone ? 'SMS' : 'EMAIL');
+    const channel = phone ? 'SMS' : 'EMAIL';
+    const otpCode = await this.createVerificationCode(user.id, 'VERIFY_ACCOUNT', channel);
+    const verificationDelivery = phone
+      ? await this.sendOtpSms(phone, otpCode, 'VERIFY_ACCOUNT')
+      : { sent: false, status: 'EMAIL_DELIVERY_NOT_CONFIGURED' };
 
     await this.audit.log({
       actorUserId: user.id,
@@ -100,6 +116,10 @@ export class AuthService {
     return {
       ...tokens,
       verificationPending: true,
+      verificationDelivery: {
+        channel,
+        ...verificationDelivery,
+      },
       ...(this.isDevPreviewAllowed() ? { devOtpPreview: otpCode } : {}),
     };
   }
@@ -142,7 +162,9 @@ export class AuthService {
       throw new UnauthorizedException('Identifiants invalides');
     }
 
-    const passwordValid = await bcrypt.compare(dto.password, user.passwordHash);
+    const passwordValid = Boolean(
+      user.passwordHash && (await bcrypt.compare(dto.password, user.passwordHash)),
+    );
     if (!passwordValid) {
       const failure = this.loginTracker.recordFailure(identifier);
       await this.audit.log({
@@ -175,6 +197,99 @@ export class AuthService {
       ipAddress: ip,
     });
 
+    return this.issueTokens(user.id);
+  }
+
+  async loginWithGoogle(credential: string, ip?: string) {
+    const clientId = this.config.get<string>('GOOGLE_CLIENT_ID')?.trim();
+    if (!clientId) {
+      throw new ServiceUnavailableException('La connexion Google n’est pas configurée.');
+    }
+
+    let payload:
+      | {
+          sub?: string;
+          email?: string;
+          email_verified?: boolean;
+          name?: string;
+        }
+      | undefined;
+    try {
+      const ticket = await this.googleClient.verifyIdToken({
+        idToken: credential,
+        audience: clientId,
+      });
+      payload = ticket.getPayload();
+    } catch {
+      this.logger.warn('Échec de vérification du jeton Google.');
+      throw new UnauthorizedException('Jeton Google invalide ou expiré.');
+    }
+
+    if (!payload?.sub || !payload.email || payload.email_verified !== true) {
+      throw new UnauthorizedException('Google doit fournir une adresse email vérifiée.');
+    }
+
+    const email = payload.email.trim().toLowerCase();
+    let user = await this.prisma.user.findUnique({
+      where: { googleSubject: payload.sub },
+      include: { roles: true },
+    });
+
+    if (!user) {
+      const existing = await this.prisma.user.findFirst({
+        where: { email: { equals: email, mode: 'insensitive' } },
+        include: { roles: true },
+      });
+      if (existing?.status === 'BANNED' || existing?.status === 'SUSPENDED') {
+        throw new UnauthorizedException('Ce compte est suspendu. Contactez le support.');
+      }
+      if (existing?.googleSubject && existing.googleSubject !== payload.sub) {
+        throw new ConflictException('Cette adresse Google est liée à une autre identité.');
+      }
+
+      try {
+        user = existing
+          ? await this.prisma.user.update({
+              where: { id: existing.id },
+              data: {
+                googleSubject: payload.sub,
+                ...(existing.status === 'PENDING_VERIFICATION' ? { status: 'ACTIVE' } : {}),
+              },
+              include: { roles: true },
+            })
+          : await this.prisma.user.create({
+              data: {
+                email,
+                googleSubject: payload.sub,
+                passwordHash: null,
+                fullName: payload.name?.trim() || email.split('@')[0],
+                status: 'ACTIVE',
+                roles: { create: [{ role: RoleName.CUSTOMER }] },
+              },
+              include: { roles: true },
+            });
+      } catch (error) {
+        const concurrentLogin = await this.prisma.user.findUnique({
+          where: { googleSubject: payload.sub },
+          include: { roles: true },
+        });
+        if (!concurrentLogin) throw error;
+        user = concurrentLogin;
+      }
+    }
+
+    if (user.status === 'BANNED' || user.status === 'SUSPENDED') {
+      throw new UnauthorizedException('Ce compte est suspendu. Contactez le support.');
+    }
+
+    this.loginTracker.recordSuccess(email);
+    await this.audit.log({
+      actorUserId: user.id,
+      action: 'user.google_login_success',
+      entityType: 'User',
+      entityId: user.id,
+      ipAddress: ip,
+    });
     return this.issueTokens(user.id);
   }
 
@@ -228,12 +343,42 @@ export class AuthService {
     return code;
   }
 
+  private async sendOtpSms(
+    phone: string,
+    code: string,
+    purpose: 'VERIFY_ACCOUNT' | 'RESET_PASSWORD',
+  ): Promise<{ sent: boolean; status: string }> {
+    const purposeText =
+      purpose === 'VERIFY_ACCOUNT' ? 'vérification de votre compte' : 'réinitialisation de votre mot de passe';
+    let result: { sent: boolean; status: string };
+    try {
+      result = await this.sms.sendSms(
+        phone,
+        `ZandoGo : code de ${purposeText} ${code}. Valable 15 minutes. Ne le partagez avec personne.`,
+        {
+          notificationKey:
+            purpose === 'VERIFY_ACCOUNT' ? 'ACCOUNT_VERIFICATION_CLIENT' : 'PASSWORD_RESET_CLIENT',
+        },
+      );
+    } catch (err) {
+      this.logger.warn(`OTP SMS bloqué pour ${purpose} : réglage de notification indisponible (${String(err)}).`);
+      return { sent: false, status: 'SKIPPED_SETTINGS_UNAVAILABLE' };
+    }
+
+    if (result.sent) {
+      this.logger.log(`OTP SMS accepté par le fournisseur pour ${purpose} (${result.status}).`);
+    } else {
+      this.logger.warn(`OTP SMS non accepté pour ${purpose} (${result.status}).`);
+    }
+    return { sent: result.sent, status: result.status };
+  }
+
   async forgotPassword(dto: ForgotPasswordDto, ip?: string) {
     const user = await this.findUserByIdentifier(dto);
     if (!user) {
       return {
         sent: true,
-        message: 'Si un compte correspond à cet identifiant, un code de réinitialisation a été envoyé.',
+        message: PASSWORD_RESET_REQUEST_MESSAGE,
       };
     }
 
@@ -242,6 +387,9 @@ export class AuthService {
       'RESET_PASSWORD',
       user.phone ? 'SMS' : 'EMAIL',
     );
+    if (user.phone) {
+      await this.sendOtpSms(user.phone, code, 'RESET_PASSWORD');
+    }
 
     await this.audit.log({
       actorUserId: user.id,
@@ -253,7 +401,7 @@ export class AuthService {
 
     return {
       sent: true,
-      message: 'Un code de réinitialisation à 6 chiffres valable 15 minutes a été généré.',
+      message: PASSWORD_RESET_REQUEST_MESSAGE,
       ...(this.isDevPreviewAllowed() ? { devOtpPreview: code } : {}),
     };
   }
@@ -367,10 +515,16 @@ export class AuthService {
       'VERIFY_ACCOUNT',
       user.phone ? 'SMS' : 'EMAIL',
     );
+    const delivery = user.phone
+      ? await this.sendOtpSms(user.phone, code, 'VERIFY_ACCOUNT')
+      : { sent: false, status: 'EMAIL_DELIVERY_NOT_CONFIGURED' };
 
     return {
-      sent: true,
-      message: 'Un nouveau code OTP à 6 chiffres vient d’être généré (valable 15 minutes).',
+      sent: delivery.sent,
+      deliveryStatus: delivery.status,
+      message: delivery.sent
+        ? 'Un nouveau code OTP a été accepté par le fournisseur SMS et reste valable 15 minutes.'
+        : 'Le code a été créé, mais aucun SMS n’a été accepté. Vérifiez le numéro et réessayez.',
       ...(this.isDevPreviewAllowed() ? { devOtpPreview: code } : {}),
     };
   }

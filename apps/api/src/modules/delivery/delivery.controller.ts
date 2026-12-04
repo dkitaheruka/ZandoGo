@@ -19,8 +19,8 @@ class SetAvailabilityDto {
 }
 
 class NegotiateDeliveryFeeDto {
-  @IsIn(['ACCEPT', 'COUNTER', 'PROPOSE'])
-  action: 'ACCEPT' | 'COUNTER' | 'PROPOSE';
+  @IsIn(['ACCEPT', 'COUNTER', 'PROPOSE', 'REJECT'])
+  action: 'ACCEPT' | 'COUNTER' | 'PROPOSE' | 'REJECT';
 
   @Type(() => Number)
   @IsNumber()

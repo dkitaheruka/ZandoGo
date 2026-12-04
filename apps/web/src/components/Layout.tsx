@@ -18,6 +18,9 @@ import {
   ChevronDown,
   Bike,
   Scale,
+  Home,
+  LayoutGrid,
+  CircleUserRound,
 } from 'lucide-react';
 import { useAuth } from '../lib/auth-context';
 import { useStore } from '../lib/store-context';
@@ -30,8 +33,17 @@ import { PWAInstallButton } from './PWAInstallButton';
 export function Layout({ children }: { children: ReactNode }) {
   const location = useLocation();
   const { user, logout } = useAuth();
-  const { currency, setCurrency, exchangeRate, cartCount, openCart, wishlistIds, compareProducts, setCompareOpen } =
-    useStore();
+  const {
+    currency,
+    setCurrency,
+    exchangeRate,
+    cartCount,
+    openCart,
+    isCartOpen,
+    wishlistIds,
+    compareProducts,
+    setCompareOpen,
+  } = useStore();
   const navigate = useNavigate();
   const [searchQuery, setSearchQuery] = useState('');
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
@@ -84,12 +96,20 @@ export function Layout({ children }: { children: ReactNode }) {
 
   const isAdmin = Boolean(user?.roles?.some((r) => r.role === 'ADMIN' || r.role === 'SUPER_ADMIN'));
   const isVendor = Boolean(user?.roles?.some((r) => r.role === 'VENDOR_OWNER' || r.role === 'VENDOR_STAFF'));
+  const isDeliveryAgent = Boolean(user?.roles?.some((r) => r.role === 'DELIVERY_AGENT'));
+  const accountHref = isAdmin ? '/admin' : isVendor ? '/vendor' : isDeliveryAgent ? '/delivery' : user ? '/profile' : '/login';
+  const accountLabel = isAdmin ? 'Admin' : isVendor ? 'Vendeur' : isDeliveryAgent ? 'Livreur' : 'Compte';
+  const AccountIcon = isAdmin ? ShieldCheck : isVendor ? Store : isDeliveryAgent ? Bike : CircleUserRound;
+  const isAccountTabActive =
+    accountHref === '/profile'
+      ? location.pathname.startsWith('/profile')
+      : location.pathname === accountHref || location.pathname.startsWith(`${accountHref}/`);
 
   return (
     <div className="min-h-screen flex flex-col bg-brume text-encre antialiased font-sans">
       {/* Top Utility Bar */}
-      <div className="bg-nuit text-brume/90 text-[11px] font-sans border-b border-white/10">
-        <div className="mx-auto max-w-7xl px-6 h-9 flex items-center justify-between gap-4">
+      <div className="hidden sm:block bg-nuit text-brume/90 text-[11px] font-sans border-b border-white/10">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 h-9 flex items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
             <span className="inline-flex items-center gap-1.5 text-safran font-semibold truncate">
               <ShieldCheck className="w-3.5 h-3.5 text-safran shrink-0" />
@@ -140,14 +160,14 @@ export function Layout({ children }: { children: ReactNode }) {
 
       {/* Main Header Bar */}
       <header className="border-b border-encre/10 bg-white/95 backdrop-blur-md sticky top-0 z-30 shadow-xs">
-        <div className="mx-auto max-w-7xl px-6 h-18 flex items-center justify-between gap-4 md:gap-6">
+        <div className="mx-auto max-w-7xl px-3 sm:px-6 h-16 lg:h-18 flex items-center justify-between gap-2 sm:gap-4 lg:gap-6">
           {/* Logo */}
           <Link to="/" className="flex items-center gap-2.5 shrink-0 group">
             <div className="h-9 w-9 rounded-card bg-nuit text-safran font-bold flex items-center justify-center font-display text-lg shadow-xs group-hover:scale-105 transition-transform">
               ZG
             </div>
             <div>
-              <span className="text-2xl font-display font-extrabold tracking-tight text-nuit">
+              <span className="text-xl sm:text-2xl font-display font-extrabold tracking-tight text-nuit">
                 Zando<span className="text-seve">Go</span>
               </span>
               <span className="block text-[9px] font-display font-semibold uppercase tracking-wider text-encre/50 -mt-1">
@@ -182,7 +202,7 @@ export function Layout({ children }: { children: ReactNode }) {
           </form>
 
           {/* Navigation Icons */}
-          <div className="flex items-center gap-1.5 md:gap-2.5 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-1.5 md:gap-2.5 shrink-0">
             <PWAInstallButton variant="header" compact />
 
             <Link
@@ -197,7 +217,7 @@ export function Layout({ children }: { children: ReactNode }) {
               <button
                 type="button"
                 onClick={() => setCompareOpen(true)}
-                className="p-2 rounded-xl text-encre/70 hover:text-nuit hover:bg-encre/5 transition relative"
+                className="hidden lg:inline-flex p-2 rounded-xl text-encre/70 hover:text-nuit hover:bg-encre/5 transition relative"
                 title="Comparer les produits sélectionnés"
               >
                 <Scale className="w-5 h-5" />
@@ -209,7 +229,7 @@ export function Layout({ children }: { children: ReactNode }) {
 
             <Link
               to="/chat"
-              className="p-2 rounded-xl text-encre/70 hover:text-encre hover:bg-encre/5 transition relative"
+              className="hidden lg:inline-flex p-2 rounded-xl text-encre/70 hover:text-encre hover:bg-encre/5 transition relative"
               title="Messagerie & Négociations"
               aria-label="Messagerie"
             >
@@ -218,20 +238,20 @@ export function Layout({ children }: { children: ReactNode }) {
 
             <Link
               to="/orders"
-              className="p-2 rounded-xl text-encre/70 hover:text-encre hover:bg-encre/5 transition relative"
+              className="hidden lg:inline-flex p-2 rounded-xl text-encre/70 hover:text-encre hover:bg-encre/5 transition relative"
               title="Mes Commandes"
               aria-label="Commandes"
             >
               <Package className="w-5 h-5" />
             </Link>
 
-            {user && <NotificationsBell />}
+            {user && <span className="hidden lg:inline-flex"><NotificationsBell /></span>}
 
             {/* Quick Cart Drawer Trigger */}
             <button
               type="button"
               onClick={openCart}
-              className="p-2 rounded-xl text-encre/70 hover:text-encre hover:bg-encre/5 transition relative"
+              className="hidden lg:inline-flex p-2 rounded-xl text-encre/70 hover:text-encre hover:bg-encre/5 transition relative"
               title="Ouvrir le panier rapide"
               aria-label="Panier"
             >
@@ -243,7 +263,7 @@ export function Layout({ children }: { children: ReactNode }) {
               )}
             </button>
 
-            <div className="h-5 w-px bg-encre/10 mx-1" />
+            <div className="hidden lg:block h-5 w-px bg-encre/10 mx-1" />
 
             {/* User Account Dropdown */}
             {user ? (
@@ -351,13 +371,13 @@ export function Layout({ children }: { children: ReactNode }) {
                 )}
               </div>
             ) : (
-              <div className="flex items-center gap-2">
-                <Link to="/login" className="px-3 py-1.5 text-xs text-encre/80 hover:text-encre font-semibold">
+              <div className="flex items-center gap-1 sm:gap-2">
+                <Link to="/login" className="px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs text-encre/80 hover:text-encre font-semibold">
                   Connexion
                 </Link>
                 <Link
                   to="/register"
-                  className="px-4 py-1.5 rounded-card bg-seve text-brume text-xs font-semibold hover:bg-seve/90 transition shadow-xs"
+                  className="hidden sm:inline-flex px-4 py-1.5 rounded-card bg-seve text-brume text-xs font-semibold hover:bg-seve/90 transition shadow-xs"
                 >
                   S'inscrire
                 </Link>
@@ -367,7 +387,7 @@ export function Layout({ children }: { children: ReactNode }) {
         </div>
 
         {/* Secondary Category Navigation Strip */}
-        <div className="border-t border-encre/5 bg-white/70">
+        <div className="hidden lg:block border-t border-encre/5 bg-white/70">
           <div className="mx-auto max-w-7xl px-6 h-10 flex items-center gap-5 text-xs font-medium text-encre/70 overflow-x-auto">
             <Link to="/products" className="font-semibold text-nuit hover:text-seve whitespace-nowrap flex items-center gap-1.5">
               <Layers className="w-3.5 h-3.5 text-seve" />
@@ -402,14 +422,77 @@ export function Layout({ children }: { children: ReactNode }) {
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1">{children}</main>
+      <main className="flex-1 pb-20 lg:pb-0">{children}</main>
+
+      <nav
+        aria-label="Navigation principale mobile"
+        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-encre/10 bg-white/95 px-1 pt-1 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_18px_rgba(12,28,34,0.08)] backdrop-blur-md lg:hidden"
+      >
+        <Link
+          to="/"
+          aria-current={location.pathname === '/' ? 'page' : undefined}
+          className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-t-lg text-[10px] font-semibold ${
+            location.pathname === '/' ? 'text-seve' : 'text-encre/55'
+          }`}
+        >
+          <Home className="h-5 w-5" />
+          <span>Accueil</span>
+        </Link>
+        <Link
+          to="/products"
+          aria-current={location.pathname.startsWith('/products') ? 'page' : undefined}
+          className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-t-lg text-[10px] font-semibold ${
+            location.pathname.startsWith('/products') ? 'text-seve' : 'text-encre/55'
+          }`}
+        >
+          <LayoutGrid className="h-5 w-5" />
+          <span>Catégories</span>
+        </Link>
+        <Link
+          to={user ? '/chat' : '/login'}
+          aria-current={location.pathname.startsWith('/chat') ? 'page' : undefined}
+          className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-t-lg text-[10px] font-semibold ${
+            location.pathname.startsWith('/chat') ? 'text-seve' : 'text-encre/55'
+          }`}
+        >
+          <MessageSquare className="h-5 w-5" />
+          <span>Messages</span>
+        </Link>
+        <button
+          type="button"
+          onClick={openCart}
+          aria-label={`Ouvrir le panier${cartCount > 0 ? `, ${cartCount} article${cartCount > 1 ? 's' : ''}` : ''}`}
+          aria-pressed={isCartOpen}
+          className={`relative flex min-h-14 flex-col items-center justify-center gap-1 rounded-t-lg text-[10px] font-semibold ${
+            isCartOpen ? 'text-seve' : 'text-encre/55'
+          }`}
+        >
+          <ShoppingCart className="h-5 w-5" />
+          <span>Panier</span>
+          {cartCount > 0 && (
+            <span className="absolute right-1/4 top-1 h-4 min-w-4 rounded-full bg-wax px-1 text-[9px] font-bold leading-4 text-white">
+              {cartCount > 99 ? '99+' : cartCount}
+            </span>
+          )}
+        </button>
+        <Link
+          to={accountHref}
+          aria-current={isAccountTabActive ? 'page' : undefined}
+          className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-t-lg text-[10px] font-semibold ${
+            isAccountTabActive ? 'text-seve' : 'text-encre/55'
+          }`}
+        >
+          <AccountIcon className="h-5 w-5" />
+          <span>{accountLabel}</span>
+        </Link>
+      </nav>
 
       {/* Slide-over Drawers */}
       <CartDrawer />
       <CompareDrawer />
 
       {/* Footer */}
-      <footer className="border-t border-white/15 bg-nuit text-brume/80 mt-0">
+      <footer className="border-t border-white/15 bg-nuit text-brume/80 mt-0 pb-20 lg:pb-0">
         <div className="mx-auto max-w-7xl px-6 py-8 grid grid-cols-2 md:grid-cols-4 gap-6 text-xs">
           <div>
             <div className="flex items-center gap-2 mb-3">

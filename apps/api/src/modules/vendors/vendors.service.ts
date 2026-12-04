@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { RoleName, StoreStatus, Currency } from '@prisma/client';
@@ -11,7 +12,6 @@ import { AuditService } from '../../common/audit/audit.service';
 import { AssistantService } from '../assistant/assistant.service';
 import { FinanceService } from '../finance/finance.service';
 import { MaishaPayService } from '../payments/maishapay.service';
-import { AfricasTalkingSmsService } from '../realtime/africastalking-sms.service';
 import { NotificationsGateway } from '../realtime/notifications.gateway';
 import { CreateStoreDto } from './dto/create-store.dto';
 import { UpdateStoreDto } from './dto/update-store.dto';
@@ -20,13 +20,14 @@ import { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 
 @Injectable()
 export class VendorsService {
+  private readonly logger = new Logger(VendorsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly notifications: NotificationsGateway,
     private readonly finance: FinanceService,
     private readonly maishaPay: MaishaPayService,
-    private readonly sms: AfricasTalkingSmsService,
     private readonly assistant: AssistantService,
   ) {}
 
@@ -158,21 +159,34 @@ export class VendorsService {
     });
 
     if (dto.customerPhone) {
-      const smsFallback = `Bienvenue sur ZandoGo ! Boutique "${store.storeName}" activée (${creationFeeUsd}$ · Réf ${paymentRef ?? 'OK'}).`;
-      const smsMsg = await this.assistant.composeContextualMessage({
+      const smsFallback = paymentRef
+        ? `Demande boutique "${store.storeName}" reçue. Paiement lancé, réf ${paymentRef}; activation en attente de validation.`
+        : `Demande boutique "${store.storeName}" reçue; activation en attente de validation.`;
+      const smsResult = await this.assistant.sendContextualSms({
+        to: dto.customerPhone,
+        notificationKey: 'STORE_REQUEST_CREATED_VENDOR',
         scenario: 'STORE_CREATED_OR_SERVICE',
-        channel: 'sms',
         recipientRole: 'VENDOR',
+        recipientName: user.fullName,
         facts: {
           storeName: store.storeName,
           amountUsd: `${creationFeeUsd}$`,
-          paymentRef: paymentRef || 'OK',
+          paymentStatus: paymentRef ? 'Paiement lancé, confirmation en attente' : 'Aucun frais de création',
+          storeStatus: 'En attente de validation',
           modules: enabledServices.join(', '),
         },
-        requiredTokens: [store.storeName, ...(paymentRef ? [paymentRef] : [])],
+        requiredTokens: [
+          store.storeName,
+          ...(paymentRef ? [paymentRef] : []),
+          'en attente de validation',
+        ],
         fallbackText: smsFallback,
       });
-      await this.sms.sendSms(dto.customerPhone, smsMsg.text).catch(() => {});
+      if (smsResult.sent) {
+        this.logger.log(`SMS de création boutique accepté par le fournisseur (${smsResult.status}).`);
+      } else {
+        this.logger.warn(`SMS de création boutique non accepté (${smsResult.status}).`);
+      }
     }
 
     await this.audit.log({

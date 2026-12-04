@@ -20,6 +20,8 @@ import {
   normalizeAiLanguage,
 } from '../../common/commerce-rules';
 import { FinanceService } from '../finance/finance.service';
+import { AfricasTalkingSmsService } from '../realtime/africastalking-sms.service';
+import type { SmsNotificationKey } from '../realtime/sms-notification-settings';
 import {
   AssistantChatDto,
   GenerateProductDescriptionDto,
@@ -35,7 +37,17 @@ export type ContextualMessageScenario =
   | 'ORDER_PAID_DIGITAL'
   | 'ORDER_PAID_PHYSICAL'
   | 'ORDER_CASH_CONFIRMED'
+  | 'PAYMENT_FAILED'
+  | 'VENDOR_ORDER_CREDITED'
+  | 'DELIVERY_FEE_CREDITED'
+  | 'DELIVERY_FEE_PROPOSED'
+  | 'DELIVERY_FEE_REJECTED'
+  | 'DELIVERY_FEE_APPROVED'
+  | 'CASH_PAYMENT_CONFIRMED'
+  | 'PAYOUT_REQUESTED'
+  | 'PAYOUT_STATUS'
   | 'DELIVERY_COMPLETED'
+  | 'DELIVERY_ASSIGNED'
   | 'STORE_CREATED_OR_SERVICE'
   | 'VENDOR_PAYOUT_STATUS'
   | 'DISPUTE_UPDATE'
@@ -73,6 +85,7 @@ export class AssistantService {
     private readonly config: ConfigService,
     private readonly prisma: PrismaService,
     private readonly finance: FinanceService,
+    private readonly sms: AfricasTalkingSmsService,
   ) {
     const geminiKey = this.config.get<string>('GEMINI_API_KEY')?.trim();
     this.aiClient = geminiKey
@@ -1130,6 +1143,39 @@ export class AssistantService {
     }
 
     return recordLog({ text: params.fallbackText, personalized: false, engine: 'none', model: null });
+  }
+
+  async sendContextualSms(
+    params: Omit<ComposeContextualMessageParams, 'channel'> & {
+      to: string;
+      notificationKey: SmsNotificationKey;
+    },
+  ) {
+    try {
+      if (!(await this.sms.isNotificationEnabled(params.notificationKey))) {
+        return {
+          sent: false,
+          provider: 'AFRICASTALKING' as const,
+          recipient: params.to,
+          status: 'SKIPPED_DISABLED',
+        };
+      }
+
+      const { to, notificationKey, ...messageParams } = params;
+      const composed = await this.composeContextualMessage({
+        ...messageParams,
+        channel: 'sms',
+      });
+      return await this.sms.sendSms(to, composed.text, { notificationKey });
+    } catch (err) {
+      this.logger.warn(`Envoi SMS automatique ${params.notificationKey} interrompu (${String(err)}).`);
+      return {
+        sent: false,
+        provider: 'AFRICASTALKING' as const,
+        recipient: params.to,
+        status: 'FAILED_DISPATCH',
+      };
+    }
   }
 
   async getMessageLogs(filters?: { scenario?: string; channel?: string; limit?: number }) {

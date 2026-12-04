@@ -16,15 +16,25 @@ interface SmsLogRecord {
   createdAt?: string;
 }
 
+interface SmsNotificationCase {
+  key: string;
+  enabled: boolean;
+  label: string;
+  recipientRole: string;
+  description: string;
+}
+
 export function AdminSmsPage() {
   const [logs, setLogs] = useState<SmsLogRecord[]>([]);
   const [optOuts, setOptOuts] = useState<string[]>([]);
   const [inbox, setInbox] = useState<SmsLogRecord[]>([]);
+  const [notificationCases, setNotificationCases] = useState<SmsNotificationCase[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const [phonesInput, setPhonesInput] = useState('+243810000001');
+  const [phonesInput, setPhonesInput] = useState('');
   const [messageText, setMessageText] = useState('ZandoGo : Test de notification SMS opérationnelle RDC.');
   const [sending, setSending] = useState(false);
+  const [savingNotification, setSavingNotification] = useState<string | null>(null);
   const [sendResult, setSendResult] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -35,13 +45,20 @@ export function AdminSmsPage() {
       api.get<SmsLogRecord[]>('/sms/callbacks/logs?limit=50').catch(() => ({ data: [] })),
       api.get<string[] | { optOuts?: string[] }>('/sms/opt-outs').catch(() => ({ data: [] })),
       api.get<SmsLogRecord[] | { messages?: SmsLogRecord[] }>('/sms/inbox').catch(() => ({ data: [] })),
+      api
+        .get<{ cases?: SmsNotificationCase[] }>('/sms/notification-settings')
+        .catch((err) => {
+          setError(err?.response?.data?.message || 'Impossible de charger les réglages de notification SMS.');
+          return { data: { cases: [] } };
+        }),
     ])
-      .then(([logsRes, optRes, inboxRes]) => {
+      .then(([logsRes, optRes, inboxRes, settingsRes]) => {
         setLogs(Array.isArray(logsRes.data) ? logsRes.data : []);
         const rawOpt = optRes.data;
         setOptOuts(Array.isArray(rawOpt) ? rawOpt : rawOpt?.optOuts || []);
         const rawInbox = inboxRes.data;
         setInbox(Array.isArray(rawInbox) ? rawInbox : rawInbox?.messages || []);
+        setNotificationCases(settingsRes.data.cases || []);
       })
       .finally(() => setLoading(false));
   }
@@ -70,9 +87,7 @@ export function AdminSmsPage() {
         enqueue: 1,
       });
       setSendResult(
-        `Campagne envoyée vers ${phoneNumbers.length} destinataire(s) · Statut : ${
-          data?.summary || data?.status || 'DISPATCHED'
-        }`,
+        `${data?.summaryMessage || data?.summary || `Requête acceptée pour ${phoneNumbers.length} destinataire(s)`} Les statuts d’acceptation ou de mise en file ne garantissent pas la réception; consultez les DLR.`,
       );
       loadAll();
     } catch (err: any) {
@@ -80,6 +95,22 @@ export function AdminSmsPage() {
       setError(Array.isArray(msg) ? msg.join(' ') : msg || "Échec de l'envoi SMS.");
     } finally {
       setSending(false);
+    }
+  }
+
+  async function toggleNotificationCase(notificationCase: SmsNotificationCase) {
+    setSavingNotification(notificationCase.key);
+    setError(null);
+    try {
+      const { data } = await api.put<{ cases: SmsNotificationCase[] }>('/sms/notification-settings', {
+        settings: { [notificationCase.key]: !notificationCase.enabled },
+      });
+      setNotificationCases(data.cases);
+    } catch (err: any) {
+      const msg = err?.response?.data?.message;
+      setError(Array.isArray(msg) ? msg.join(' ') : msg || 'Impossible de modifier ce réglage SMS.');
+    } finally {
+      setSavingNotification(null);
     }
   }
 
@@ -123,9 +154,12 @@ export function AdminSmsPage() {
                 rows={2}
                 value={phonesInput}
                 onChange={(e) => setPhonesInput(e.target.value)}
-                placeholder="+243810000001, +243990000002"
+                placeholder="+243… (numéro de test avec consentement)"
                 className="w-full rounded-card bg-[#111917] border border-white/15 px-3 py-2 text-xs font-mono text-white outline-none focus:border-safran"
               />
+              <p className="mt-1 text-[11px] text-brume/55">
+                Aucun numéro n’est prérempli : vérifiez le mode sandbox et le consentement avant tout envoi.
+              </p>
             </div>
 
             <div>
@@ -199,6 +233,58 @@ export function AdminSmsPage() {
             </div>
           </div>
         </div>
+
+        <section className="rounded-card bg-nuit/80 border border-white/10 p-5 space-y-4">
+          <div>
+            <h2 className="font-display font-bold text-sm text-white">Notifications SMS automatiques</h2>
+            <p className="mt-1 text-xs text-brume/60">
+              Activez ou désactivez chaque cas et destinataire. Les codes OTP restent des messages fixes, sans IA.
+            </p>
+          </div>
+          {notificationCases.length === 0 ? (
+            <p className="text-xs text-brume/60">Réglages SMS indisponibles.</p>
+          ) : (
+            <div className="grid gap-3 md:grid-cols-2">
+              {notificationCases.map((notificationCase) => (
+                <div
+                  key={notificationCase.key}
+                  className="flex items-start justify-between gap-4 rounded-card bg-white/[0.03] border border-white/10 p-3"
+                >
+                  <div>
+                    <p className="text-xs font-semibold text-white">{notificationCase.label}</p>
+                    <p className="mt-1 text-[11px] text-brume/60">{notificationCase.description}</p>
+                    <span className="mt-2 inline-flex rounded bg-white/5 px-2 py-0.5 text-[10px] uppercase tracking-wide text-brume/60">
+                      {notificationCase.recipientRole === 'DELIVERY'
+                        ? 'Livreur'
+                        : notificationCase.recipientRole === 'VENDOR'
+                          ? 'Vendeur'
+                          : 'Client'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={notificationCase.enabled}
+                    aria-label={`${notificationCase.enabled ? 'Désactiver' : 'Activer'} : ${notificationCase.label}`}
+                    disabled={savingNotification === notificationCase.key}
+                    onClick={() => toggleNotificationCase(notificationCase)}
+                    className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold transition disabled:opacity-50 ${
+                      notificationCase.enabled
+                        ? 'bg-seve/20 text-emerald-200 border border-seve/50'
+                        : 'bg-white/5 text-brume/65 border border-white/15'
+                    }`}
+                  >
+                    {savingNotification === notificationCase.key
+                      ? '…'
+                      : notificationCase.enabled
+                        ? 'Activé'
+                        : 'Désactivé'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
 
         <div className="rounded-card bg-nuit/80 border border-white/10 p-5 space-y-4">
           <h2 className="font-display font-bold text-sm text-white flex items-center gap-2">

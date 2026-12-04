@@ -1,12 +1,16 @@
 import { useState, type FormEvent } from 'react';
-import { CardElement, Elements, useElements, useStripe } from '@stripe/react-stripe-js';
+import { Elements, PaymentElement, useElements, useStripe } from '@stripe/react-stripe-js';
 import { loadStripe } from '@stripe/stripe-js';
 
-const stripePromise = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY
-  ? loadStripe(import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY)
+const stripePublishableKey = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY?.trim();
+const stripeKeyAllowedForEnvironment = import.meta.env.PROD
+  ? Boolean(stripePublishableKey?.startsWith('pk_live_') || stripePublishableKey?.startsWith('pk_test_'))
+  : Boolean(stripePublishableKey?.startsWith('pk_test_'));
+const stripePromise = stripeKeyAllowedForEnvironment && stripePublishableKey
+  ? loadStripe(stripePublishableKey)
   : null;
 
-export function CardPaymentForm({
+export function StripePaymentForm({
   clientSecret,
   returnUrl,
   onError,
@@ -20,17 +24,15 @@ export function CardPaymentForm({
   }
   return (
     <Elements stripe={stripePromise} options={{ clientSecret }}>
-      <CardForm clientSecret={clientSecret} returnUrl={returnUrl} onError={onError} />
+      <PaymentForm returnUrl={returnUrl} onError={onError} />
     </Elements>
   );
 }
 
-function CardForm({
-  clientSecret,
+function PaymentForm({
   returnUrl,
   onError,
 }: {
-  clientSecret: string;
   returnUrl: string;
   onError: (message: string | null) => void;
 }) {
@@ -43,18 +45,13 @@ function CardForm({
     if (!stripe || !elements) return;
     setLoading(true);
     onError(null);
-    const card = elements.getElement(CardElement);
-    if (!card) {
-      onError('Le formulaire de carte est indisponible. Rechargez la page et réessayez.');
-      setLoading(false);
-      return;
-    }
     try {
-      const { error, paymentIntent } = await stripe.confirmCardPayment(clientSecret, {
-        payment_method: { card },
-        return_url: returnUrl,
+      const { error, paymentIntent } = await stripe.confirmPayment({
+        elements,
+        confirmParams: { return_url: returnUrl },
+        redirect: 'if_required',
       });
-      if (error) onError(error.message ?? 'Le paiement par carte a échoué.');
+      if (error) onError(error.message ?? 'Le paiement a échoué.');
       else if (paymentIntent?.status === 'succeeded' || paymentIntent?.status === 'processing') {
         window.location.assign(returnUrl);
       } else {
@@ -70,14 +67,14 @@ function CardForm({
   return (
     <form onSubmit={submit} className="space-y-4">
       <div className="rounded-lg border border-encre/20 bg-white px-4 py-4">
-        <CardElement options={{ hidePostalCode: true }} />
+        <PaymentElement />
       </div>
       <button
         type="submit"
         disabled={!stripe || loading}
         className="w-full rounded-full bg-seve py-3 font-medium text-white transition-colors hover:bg-seve/90 disabled:opacity-60"
       >
-        {loading ? 'Confirmation du paiement…' : 'Payer par carte'}
+        {loading ? 'Confirmation du paiement…' : 'Payer maintenant'}
       </button>
     </form>
   );

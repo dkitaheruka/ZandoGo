@@ -5,10 +5,12 @@
 
 generator client {
   provider = "prisma-client-js"
+  previewFeatures = ["driverAdapters"]
 }
 
 datasource db {
   provider = "postgresql"
+  url      = env("DATABASE_URL")
 }
 
 // ----------------------------------------------------------------------------
@@ -103,6 +105,11 @@ enum PaymentStatus {
   SUCCESS
   FAILED
   REFUNDED
+}
+
+enum PaymentPurpose {
+  ORDER
+  DELIVERY_FEE_ADJUSTMENT
 }
 
 enum WalletOwnerType {
@@ -215,7 +222,8 @@ model User {
   id                 String     @id @default(uuid())
   email              String?    @unique
   phone              String?    @unique
-  passwordHash       String
+  passwordHash       String?
+  googleSubject      String?    @unique
   fullName           String
   status             UserStatus @default(PENDING_VERIFICATION)
   preferredCurrency  Currency   @default(USD)
@@ -603,9 +611,12 @@ model OrderStatusHistory {
 model PaymentTransaction {
   id                    String            @id @default(uuid())
   orderId               String
+  deliveryId            String?
+  purpose               PaymentPurpose    @default(ORDER)
   methodCode            PaymentMethodCode
   providerReference     String?
   amount                Decimal           @db.Decimal(14, 2)
+  baseAmount            Decimal?          @db.Decimal(14, 2)
   currency              Currency
   exchangeRateApplied   Decimal?          @db.Decimal(12, 4)
   status                PaymentStatus     @default(INITIATED)
@@ -614,6 +625,7 @@ model PaymentTransaction {
   confirmedAt           DateTime?
 
   order Order @relation(fields: [orderId], references: [id])
+  delivery Delivery? @relation("DeliveryFeePayments", fields: [deliveryId], references: [id])
 
   @@map("payment_transactions")
 }
@@ -730,6 +742,7 @@ model Delivery {
   dropoffLng    Float
   status        DeliveryStatus @default(AWAITING_ASSIGNMENT)
   estimatedFee         Decimal        @db.Decimal(10, 2)
+  basePaidFee          Decimal        @default(0) @db.Decimal(10, 2)
   finalFee             Decimal?       @db.Decimal(10, 2)
   negotiatedFeeUsd     Decimal?       @db.Decimal(10, 2)
   feeNegotiationStatus String         @default("NONE")
@@ -740,9 +753,13 @@ model Delivery {
   assignedAt           DateTime?
   pickedUpAt           DateTime?
   deliveredAt          DateTime?
+  deliveryOtpHash      String?
+  deliveryOtpExpiresAt DateTime?
+  deliveryOtpAttempts  Int            @default(0)
 
   subOrder      OrderSubOrder           @relation(fields: [subOrderId], references: [id])
   agent         DeliveryAgent?          @relation(fields: [agentId], references: [id])
+  feePayments   PaymentTransaction[]    @relation("DeliveryFeePayments")
   trackingPings DeliveryTrackingPing[]
   proof         DeliveryProof?
 

@@ -59,10 +59,21 @@ describe('resolveVendorSettlementEligibility', () => {
       storePayoutBlocked: false,
       hasOpenDispute: false,
       globalImmediateWithdrawal: true,
-      storeImmediateWithdrawal: false,
+      storeImmediateWithdrawal: undefined,
     });
     expect(res.canReleaseImmediately).toBe(true);
     expect(res.initialTxStatus).toBe('AVAILABLE');
+  });
+
+  it('keeps the 48h escrow for a store explicitly opted out of global immediate withdrawals', () => {
+    const res = resolveVendorSettlementEligibility({
+      storePayoutBlocked: false,
+      hasOpenDispute: false,
+      globalImmediateWithdrawal: true,
+      storeImmediateWithdrawal: false,
+    });
+    expect(res.canReleaseImmediately).toBe(false);
+    expect(res.initialTxStatus).toBe('LOCKED');
   });
 
   it('credits vendor wallet as AVAILABLE immediately when store immediate withdrawal is enabled', () => {

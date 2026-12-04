@@ -5,17 +5,25 @@ import {
   Headers,
   HttpCode,
   Post,
+  Put,
   Query,
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import { RoleName } from '@prisma/client';
+import { IsObject } from 'class-validator';
+import { AuthenticatedUser, CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { AfricasTalkingSmsService } from './africastalking-sms.service';
 import { SendBulkSmsDto } from './dto/send-bulk-sms.dto';
+
+class UpdateSmsNotificationSettingsDto {
+  @IsObject()
+  settings!: Record<string, unknown>;
+}
 
 @Controller('sms')
 export class AfricasTalkingSmsController {
@@ -114,5 +122,22 @@ export class AfricasTalkingSmsController {
   listSmsCallbackLogs(@Query('limit') limit?: string) {
     const parsedLimit = limit ? Number(limit) : 50;
     return this.smsService.getRecentSmsActivity(Number.isFinite(parsedLimit) ? parsedLimit : 50);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleName.ADMIN, RoleName.SUPER_ADMIN)
+  @Get('notification-settings')
+  getNotificationSettings() {
+    return this.smsService.getNotificationSettings();
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleName.ADMIN, RoleName.SUPER_ADMIN)
+  @Put('notification-settings')
+  updateNotificationSettings(
+    @CurrentUser() admin: AuthenticatedUser,
+    @Body() dto: UpdateSmsNotificationSettingsDto,
+  ) {
+    return this.smsService.updateNotificationSettings(admin.id, dto.settings);
   }
 }

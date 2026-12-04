@@ -286,13 +286,60 @@ export class ChatService {
     await this.assertParticipant(user.id, conversationId);
     const conv = await this.prisma.conversation.findUnique({ where: { id: conversationId } });
     if (!conv) throw new NotFoundException('Conversation introuvable');
+    if (conv.type !== 'CUSTOMER_DELIVERY' || !conv.orderId) {
+      throw new BadRequestException('Cette conversation ne concerne pas une livraison associée à une commande.');
+    }
 
-    const feeUsd = Math.max(0, Number(dto.feeUsd || 0));
+    const order = await this.prisma.order.findUnique({
+      where: { id: conv.orderId },
+      include: {
+        subOrders: {
+          include: { delivery: { include: { agent: true } } },
+        },
+      },
+    });
+    if (!order) throw new NotFoundException('Commande introuvable');
+    const isCustomer = order.customerId === user.id;
+    const isAssignedDriver = order.subOrders.some((subOrder) => subOrder.delivery?.agent?.userId === user.id);
+    if (!isCustomer && !isAssignedDriver) {
+      throw new BadRequestException('Seul le client ou le livreur attribué peut négocier le tarif.');
+    }
+    if (order.status !== 'PENDING_PAYMENT') {
+      throw new BadRequestException('Après paiement, utilisez le suivi de la commande pour approuver un supplément.');
+    }
+
+    const metadata = (conv.metadata as Record<string, unknown> | null) || {};
+    const previousOffer =
+      metadata.deliveryNegotiation && typeof metadata.deliveryNegotiation === 'object'
+        ? (metadata.deliveryNegotiation as Record<string, unknown>)
+        : {};
+    const previousProposer = typeof previousOffer.proposedByUserId === 'string'
+      ? previousOffer.proposedByUserId
+      : null;
+    if (
+      dto.action === 'ACCEPT' &&
+      (!previousProposer || previousProposer === user.id || previousOffer.status === 'AGREED')
+    ) {
+      throw new BadRequestException('Une nouvelle proposition de l’autre partie est requise avant acceptation.');
+    }
+    if (dto.action === 'ACCEPT' && !Number.isFinite(Number(previousOffer.feeUsd))) {
+      throw new BadRequestException('Aucune proposition valide n’attend votre décision.');
+    }
+    const requestedFee = Number(dto.feeUsd);
+    if (dto.action !== 'ACCEPT' && (!Number.isFinite(requestedFee) || requestedFee <= 0)) {
+      throw new BadRequestException('Le tarif proposé est invalide.');
+    }
+    const feeUsd = dto.action === 'ACCEPT' ? Number(previousOffer.feeUsd) : requestedFee;
     const status = dto.action === 'ACCEPT' ? 'AGREED' : 'PROPOSED';
-    const deliveryNegotiation = { status, feeUsd };
+    const deliveryNegotiation = {
+      status,
+      feeUsd,
+      proposedByUserId: dto.action === 'ACCEPT' ? previousProposer : user.id,
+      acceptedByUserId: dto.action === 'ACCEPT' ? user.id : null,
+    };
 
     const nextMeta = {
-      ...((conv.metadata as Record<string, any> | null) || {}),
+      ...metadata,
       deliveryNegotiation,
     };
 
@@ -303,8 +350,8 @@ export class ChatService {
         ? `Contre-offre de livraison : $${feeUsd.toFixed(2)}.`
         : `Proposition de tarif livraison : $${feeUsd.toFixed(2)}.`;
 
-    const [message] = await this.prisma.$transaction([
-      this.prisma.message.create({
+    const saved = await this.prisma.$transaction(async (tx) => {
+      const message = await tx.message.create({
         data: {
           conversationId,
           senderId: user.id,
@@ -312,46 +359,49 @@ export class ChatService {
           sourceLanguage: 'fr',
           metadata: { kind: 'DELIVERY_OFFER', action: dto.action, feeUsd },
         },
-      }),
-      this.prisma.conversation.update({
+      });
+      await tx.conversation.update({
         where: { id: conversationId },
         data: { metadata: nextMeta },
-      }),
-    ]);
-
-    let updatedOrder: { id: string; deliveryFee: number; total: number } | undefined;
-
-    if (conv.orderId) {
-      await this.prisma.delivery.updateMany({
-        where: { subOrder: { orderId: conv.orderId } },
-        data: {
-          negotiatedFeeUsd: feeUsd,
-          feeNegotiationStatus: dto.action === 'ACCEPT' ? 'AGREED' : 'PENDING_DRIVER',
-          ...(dto.action === 'ACCEPT' ? { estimatedFee: feeUsd } : {}),
-        },
       });
 
+      let updatedOrder: { id: string; deliveryFee: number; total: number } | undefined;
       if (dto.action === 'ACCEPT') {
-        const order = await this.prisma.order.findUnique({ where: { id: conv.orderId } });
-        if (order && order.status === 'PENDING_PAYMENT') {
-          const nextTotal = Number((Number(order.subtotal) + feeUsd).toFixed(2));
-          const saved = await this.prisma.order.update({
-            where: { id: order.id },
-            data: { shippingFee: feeUsd, total: nextTotal },
-          });
-          updatedOrder = {
-            id: saved.id,
-            deliveryFee: Number(saved.shippingFee),
-            total: Number(saved.total),
-          };
-        }
+        const nextTotal = Number((Number(order.total) - Number(order.shippingFee) + feeUsd).toFixed(2));
+        const updated = await tx.order.update({
+          where: { id: order.id, status: 'PENDING_PAYMENT' },
+          data: { shippingFee: feeUsd, total: nextTotal },
+        });
+        await tx.delivery.updateMany({
+          where: { subOrder: { orderId: order.id } },
+          data: {
+            negotiatedFeeUsd: feeUsd,
+            estimatedFee: feeUsd,
+            feeNegotiationStatus: 'AGREED',
+          },
+        });
+        updatedOrder = {
+          id: updated.id,
+          deliveryFee: Number(updated.shippingFee),
+          total: Number(updated.total),
+        };
+      } else {
+        await tx.delivery.updateMany({
+          where: { subOrder: { orderId: order.id } },
+          data: {
+            negotiatedFeeUsd: feeUsd,
+            feeNegotiationStatus: isCustomer ? 'PENDING_DRIVER' : 'COUNTERED',
+          },
+        });
       }
-    }
+
+      return { message, order: updatedOrder };
+    });
 
     return {
-      order: updatedOrder,
+      order: saved.order,
       deliveryNegotiation,
-      message,
+      message: saved.message,
     };
   }
 

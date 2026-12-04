@@ -107,9 +107,12 @@ Idéal pour tester les vraies écritures en base de données, l'authentification
    MAISHAPAY_SECRET_KEY=votre_cle_secrete_test
    # Les deux clés suffisent. Si MaishaPay fournit un secret webhook distinct, il peut être ajouté en MAISHAPAY_WEBHOOK_SECRET.
 
-   # Stripe (optionnel : gère les cartes Visa / Mastercard via Stripe Elements)
-   STRIPE_SECRET_KEY=sk_test_votre_cle_secrete_stripe
+   # Stripe Sandbox/Test : préférez une clé restreinte rk_test_ avec les permissions minimales.
+   STRIPE_SECRET_KEY=rk_test_votre_cle_restreinte
    STRIPE_WEBHOOK_SECRET=whsec_votre_secret_webhook_stripe
+
+   # Google OAuth : même identifiant Web que VITE_GOOGLE_CLIENT_ID ci-dessous.
+   GOOGLE_CLIENT_ID=votre-client-id.apps.googleusercontent.com
 
    # SMS (optionnel en local : laissez vide pour voir les SMS dans le terminal API)
    AFRICASTALKING_USERNAME=
@@ -135,6 +138,7 @@ Idéal pour tester les vraies écritures en base de données, l'authentification
    VITE_API_URL=/api
    VITE_API_PROXY_TARGET=http://localhost:3001
    VITE_STRIPE_PUBLISHABLE_KEY=pk_test_votre_cle_publique_stripe
+   VITE_GOOGLE_CLIENT_ID=votre-client-id.apps.googleusercontent.com
    ```
 4. **Installer les dépendances et créer les tables PostgreSQL** :
    ```bash
@@ -214,6 +218,9 @@ JWT_REFRESH_SECRET=collez_votre_deuxieme_secret_64_caracteres
 JWT_ACCESS_EXPIRES_IN=15m
 JWT_REFRESH_EXPIRES_IN=7d
 
+# Google OAuth Web client ID; use the same value in apps/web/.env.production.
+GOOGLE_CLIENT_ID=votre-client-id.apps.googleusercontent.com
+
 # Agrégateur Mobile Money RDC (clés live)
 MAISHAPAY_GATEWAY_MODE=production
 MAISHAPAY_API_KEY=votre_cle_publique
@@ -221,8 +228,8 @@ MAISHAPAY_SECRET_KEY=votre_cle_secrete
 # Facultatif : seulement si MaishaPay vous fournit un secret webhook distinct.
 # Sans lui, la signature HMAC est vérifiée avec MAISHAPAY_SECRET_KEY.
 
-# Stripe (Cartes Visa / Mastercard internationales — utilisez sk_live_ / rk_live_ en production)
-STRIPE_SECRET_KEY=votre_cle_secrete_stripe
+# Stripe (utilisez une clé restreinte rk_live_ avec les permissions minimales si possible)
+STRIPE_SECRET_KEY=rk_live_votre_cle_restreinte
 STRIPE_WEBHOOK_SECRET=whsec_votre_secret_webhook_stripe
 
 # Notifications SMS & Bulk SMS (Africa's Talking Live / Sandbox)
@@ -263,6 +270,7 @@ S3_SECRET_KEY=votre_s3_secret_key
 
 ```env
 VITE_STRIPE_PUBLISHABLE_KEY=pk_live_votre_cle_publique_stripe
+VITE_GOOGLE_CLIENT_ID=votre-client-id.apps.googleusercontent.com
 ```
 
 ---
