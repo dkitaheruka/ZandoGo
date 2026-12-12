@@ -110,15 +110,25 @@ export class UploadsService {
   private client: S3Client | null = null;
   private readonly localStorageEnabled: boolean;
 
+  // constructor(private readonly config: ConfigService) {
+  //   const driver = config.get<string>('UPLOADS_DRIVER') ?? 's3';
+  //   if (driver !== 's3' && driver !== 'local') {
+  //     throw new Error('UPLOADS_DRIVER must be either "s3" or "local"');
+  //   }
+  //   if (driver === 'local' && config.get<string>('NODE_ENV') !== 'development') {
+  //     throw new Error('Local file storage is only allowed in development');
+  //   }
+  //   this.localStorageEnabled = driver === 'local';
+  // }
+
+
   constructor(private readonly config: ConfigService) {
-    const driver = config.get<string>('UPLOADS_DRIVER') ?? 's3';
-    if (driver !== 's3' && driver !== 'local') {
-      throw new Error('UPLOADS_DRIVER must be either "s3" or "local"');
-    }
-    if (driver === 'local' && config.get<string>('NODE_ENV') !== 'development') {
-      throw new Error('Local file storage is only allowed in development');
-    }
-    this.localStorageEnabled = driver === 'local';
+  const driver = config.get<string>('UPLOADS_DRIVER') ?? 's3';
+
+  if (driver !== 's3' && driver !== 'local') {
+    throw new Error('UPLOADS_DRIVER must be either "s3" or "local"');
+  }
+  this.localStorageEnabled = driver === 'local';
   }
 
   private localStoragePath(): string {
@@ -217,7 +227,8 @@ export class UploadsService {
     file: LocalUploadedFile,
   ): Promise<string> {
     if (!this.localStorageEnabled) {
-      throw new ServiceUnavailableException('Le stockage local est réservé au développement (UPLOADS_DRIVER=local)');
+      // throw new ServiceUnavailableException('Le stockage local est réservé au développement (UPLOADS_DRIVER=local)');
+      throw new ServiceUnavailableException('Le stockage local est désactivé (UPLOADS_DRIVER doit être défini sur local)');
     }
     const rule = RULES[purpose];
     if (rule.roles && !user.roles.some((r) => rule.roles!.includes(r.role as RoleName))) {
