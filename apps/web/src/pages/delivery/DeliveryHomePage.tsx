@@ -35,14 +35,14 @@ export function DeliveryHomePage() {
     void loadProfile();
   }, []);
 
-  if (loadError) return <div className="mx-auto max-w-2xl px-6 py-20 text-wax">{loadError}</div>;
-  if (profile === undefined) return <div className="mx-auto max-w-2xl px-6 py-20 text-encre/50">Chargement…</div>;
+  if (loadError) return <div className="mx-auto max-w-2xl px-3 py-8 text-wax sm:px-6 sm:py-20">{loadError}</div>;
+  if (profile === undefined) return <div className="mx-auto max-w-2xl px-3 py-8 text-encre/50 sm:px-6 sm:py-20">Chargement…</div>;
 
   if (profile === null) return <ApplyForm onApplied={loadProfile} />;
 
   if (!isAgent) {
     return (
-      <div className="mx-auto max-w-xl px-6 py-16">
+      <div className="mx-auto max-w-xl px-3 py-6 sm:px-6 sm:py-14">
         <h1 className="font-display text-3xl font-semibold">Candidature en cours d'examen</h1>
         <p className="mt-3 text-encre/70">
           Un administrateur doit valider votre pièce avant que vous puissiez recevoir des courses. Vous manipulerez
@@ -81,7 +81,7 @@ function ApplyForm({ onApplied }: { onApplied: () => void }) {
   }
 
   return (
-    <div className="mx-auto max-w-md px-6 py-16">
+    <div className="mx-auto max-w-md px-3 py-6 sm:px-6 sm:py-14">
       <h1 className="font-display text-3xl font-semibold">Devenir livreur</h1>
       <p className="mt-2 text-encre/60">
         Recevez des courses près de vous et suivez vos gains. Votre candidature sera validée après
@@ -204,7 +204,7 @@ function Dashboard({ profile, onProfileChanged }: { profile: AgentProfile; onPro
   const pastJobs = jobs.filter((j) => !ACTIVE.includes(j.status));
 
   return (
-    <div className="mx-auto max-w-3xl px-6 py-12">
+    <div className="mx-auto max-w-3xl px-3 py-5 sm:px-6 sm:py-10">
       <div className="flex items-center justify-between gap-6 rounded-card border border-encre/10 bg-white p-5 shadow-xs">
         <div>
           <p className="text-sm text-encre/50">Votre statut</p>

@@ -86,4 +86,40 @@ describe('Google authentication', () => {
       verify.mockRestore();
     }
   });
+
+  it('links a verified Google identity to an existing account with the same email', async () => {
+    let updatedUser: Record<string, any> | undefined;
+    const existingUser = {
+      id: 'existing-user-id',
+      email: 'customer@example.com',
+      googleSubject: null,
+      status: 'ACTIVE',
+      roles: [{ role: 'CUSTOMER' }],
+    };
+    const prisma = {
+      user: {
+        findUnique: async () => null,
+        findFirst: async () => existingUser,
+        update: async ({ data }: { data: Record<string, any> }) => {
+          updatedUser = data;
+          return { ...existingUser, ...data };
+        },
+      },
+    };
+    const verify = spyOn(OAuth2Client.prototype, 'verifyIdToken').mockResolvedValue({
+      getPayload: () => ({
+        sub: 'linked-google-subject',
+        email: 'Customer@Example.com',
+        email_verified: true,
+      }),
+    } as LoginTicket);
+
+    try {
+      const result = await createAuthService(prisma).loginWithGoogle('signed-google-token');
+      expect(result).toEqual({ accessToken: 'test-token', refreshToken: 'test-token' });
+      expect(updatedUser).toMatchObject({ googleSubject: 'linked-google-subject' });
+    } finally {
+      verify.mockRestore();
+    }
+  });
 });

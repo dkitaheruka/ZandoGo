@@ -21,6 +21,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Video,
+  MapPin,
+  Bell,
+  BellOff,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth-context';
@@ -28,6 +31,7 @@ import { useUserPresence } from '../lib/presence-context';
 import { useStore } from '../lib/store-context';
 import { OnlineBadge } from '../components/OnlineBadge';
 import { PaymentOperatorStrip } from '../components/PaymentOperatorLogos';
+import { ShareActions } from '../components/ShareActions';
 import type { Product, ProductReview } from '../lib/types';
 
 const CITY_SHIPPING_BASE: Record<string, { label: string; expressUsd: number; freightUsd: number }> = {
@@ -77,6 +81,11 @@ export function ProductDetailPage() {
   const [cartError, setCartError] = useState<string | null>(null);
   const [contactError, setContactError] = useState<string | null>(null);
   const [activeMediaIdx, setActiveMediaIdx] = useState(0);
+  const [priceAlert, setPriceAlert] = useState<{ targetPriceUsd: number | string; isActive: boolean; notifiedAt?: string | null } | null>(null);
+  const [priceAlertOpen, setPriceAlertOpen] = useState(false);
+  const [priceAlertTarget, setPriceAlertTarget] = useState('');
+  const [priceAlertSaving, setPriceAlertSaving] = useState(false);
+  const [priceAlertMessage, setPriceAlertMessage] = useState('');
 
   // Landed Cost Simulator
   const [simCity, setSimCity] = useState<string>('Goma');
@@ -107,21 +116,65 @@ export function ProductDetailPage() {
       setVariantId(data.variants[0]?.id ?? '');
       const base = Number(data.basePriceUsd);
       setTargetPrice(base);
+      setPriceAlertTarget((base * 0.9).toFixed(2));
       const defaultQty = data.pricingUnit === 'KM' ? Math.max(4, data.minOrderQty || 4) : 1;
       setQuantity(defaultQty);
       setTargetQty(defaultQty);
+      if (user) {
+        api.get(`/products/${id}/price-alert`)
+          .then(({ data: alert }) => {
+            setPriceAlert(alert);
+            if (alert?.targetPriceUsd) setPriceAlertTarget(Number(alert.targetPriceUsd).toFixed(2));
+          })
+          .catch(() => setPriceAlert(null));
+      } else {
+        setPriceAlert(null);
+      }
     });
     api
       .get<ProductReview[]>(`/products/${id}/reviews`)
       .then(({ data }) => setReviews(data || []))
       .catch(() => {});
-  }, [id]);
+  }, [id, user?.id]);
+
+  async function savePriceAlert(event: FormEvent) {
+    event.preventDefault();
+    if (!product || !user) return;
+    setPriceAlertSaving(true);
+    setPriceAlertMessage('');
+    try {
+      const { data } = await api.post(`/products/${product.id}/price-alert`, {
+        targetPriceUsd: Number(priceAlertTarget),
+      });
+      setPriceAlert(data);
+      setPriceAlertOpen(false);
+      setPriceAlertMessage('Vous serez averti dans ZandoGo si le prix atteint ce seuil.');
+    } catch (error: any) {
+      setPriceAlertMessage(error?.response?.data?.message || 'Impossible d’enregistrer cette alerte. Réessayez.');
+    } finally {
+      setPriceAlertSaving(false);
+    }
+  }
+
+  async function removePriceAlert() {
+    if (!product) return;
+    setPriceAlertSaving(true);
+    try {
+      await api.delete(`/products/${product.id}/price-alert`);
+      setPriceAlert(null);
+      setPriceAlertMessage('Alerte de prix annulée.');
+    } catch {
+      setPriceAlertMessage('Impossible d’annuler cette alerte. Réessayez.');
+    } finally {
+      setPriceAlertSaving(false);
+    }
+  }
 
   const getUserPresence = useUserPresence([product?.store?.ownerId]);
   const ownerPresence = product?.store?.ownerId ? getUserPresence(product.store.ownerId) : undefined;
 
   if (!product) {
-    return <div className="mx-auto max-w-7xl px-6 py-20 text-encre/50 font-mono text-xs">Chargement de l’offre…</div>;
+    return <div className="mx-auto max-w-7xl px-3 py-8 text-encre/50 font-mono text-xs sm:px-6 sm:py-20">Chargement de l’offre…</div>;
   }
 
   const selectedVariant = product.variants.find((v) => v.id === variantId) || product.variants[0];
@@ -302,7 +355,7 @@ export function ProductDetailPage() {
   }
 
   return (
-    <div className="mx-auto max-w-7xl px-6 py-10">
+    <div className="mx-auto max-w-7xl px-3 py-4 sm:px-6 sm:py-8">
       {/* Breadcrumb */}
       <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
         <div className="flex items-center gap-2 text-xs text-encre/60 font-medium">
@@ -314,6 +367,7 @@ export function ProductDetailPage() {
         </div>
 
         <div className="flex items-center gap-2">
+          <ShareActions compact url={`/products/${product.id}`} title={product.title} text={`Découvrez cette offre chez ${product.store.storeName} sur ZandoGo.`} />
           <button
             type="button"
             onClick={() => toggleWishlist(product.id)}
@@ -340,6 +394,42 @@ export function ProductDetailPage() {
             <span>{compared ? 'Dans le comparateur' : 'Comparer'}</span>
           </button>
         </div>
+      </div>
+
+      <div className="mb-5 rounded-2xl border border-seve/15 bg-seve/[0.035] p-3 sm:flex sm:items-center sm:justify-between sm:gap-4 sm:px-4">
+        <div className="min-w-0">
+          <p className="flex items-center gap-2 text-xs font-semibold text-nuit">
+            <Bell className="h-4 w-4 shrink-0 text-seve" /> Alerte de baisse de prix
+          </p>
+          {priceAlert?.isActive ? (
+            <p className="mt-1 text-[11px] text-encre/60">Alerte active dès que le prix atteint ${Number(priceAlert.targetPriceUsd).toFixed(2)}.</p>
+          ) : (
+            <p className="mt-1 text-[11px] text-encre/60">Recevez une notification dans ZandoGo lorsque le prix baisse jusqu’à votre seuil.</p>
+          )}
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-2 sm:mt-0 sm:justify-end">
+          {priceAlert?.isActive ? (
+            <button type="button" onClick={removePriceAlert} disabled={priceAlertSaving} className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-encre/15 bg-white px-3 text-xs font-semibold text-encre/75 disabled:opacity-50">
+              <BellOff className="h-3.5 w-3.5" /> Annuler l’alerte
+            </button>
+          ) : user ? (
+            <button type="button" onClick={() => setPriceAlertOpen((open) => !open)} className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-seve px-3.5 text-xs font-semibold text-white hover:bg-seve/90">
+              <Bell className="h-3.5 w-3.5" /> Choisir mon seuil
+            </button>
+          ) : (
+            <Link to="/login" state={{ from: location.pathname }} className="inline-flex min-h-10 items-center rounded-lg bg-seve px-3.5 text-xs font-semibold text-white hover:bg-seve/90">Connectez-vous pour activer</Link>
+          )}
+        </div>
+        {priceAlertOpen && user && !priceAlert?.isActive && (
+          <form onSubmit={savePriceAlert} className="mt-3 flex w-full flex-col gap-2 border-t border-seve/10 pt-3 sm:mt-3 sm:basis-full sm:flex-row sm:items-end">
+            <label className="flex-1 text-[11px] font-semibold text-encre/70">
+              Me prévenir sous (USD)
+              <input type="number" required min="0.01" max={Math.max(0.01, Number(product.basePriceUsd) - 0.01)} step="0.01" value={priceAlertTarget} onChange={(event) => setPriceAlertTarget(event.target.value)} className="mt-1 block min-h-10 w-full rounded-lg border border-encre/15 bg-white px-3 text-sm outline-none focus:border-seve sm:max-w-48" />
+            </label>
+            <button type="submit" disabled={priceAlertSaving || Number(priceAlertTarget) >= Number(product.basePriceUsd)} className="min-h-10 rounded-lg bg-nuit px-4 text-xs font-semibold text-white disabled:opacity-50">{priceAlertSaving ? 'Enregistrement…' : 'Activer l’alerte'}</button>
+          </form>
+        )}
+        {priceAlertMessage && <p role="status" className="mt-2 w-full text-[11px] text-seve sm:basis-full">{priceAlertMessage}</p>}
       </div>
 
       <div className="grid lg:grid-cols-[1.1fr_1fr] gap-8 items-start">
@@ -586,7 +676,10 @@ export function ProductDetailPage() {
                   <span>Annonce Sponsorisée</span>
                 </span>
               )}
-              <span className="text-encre/50">· {product.store.city || 'Goma (Nord-Kivu)'}</span>
+              <span className="inline-flex items-center gap-1 text-encre/60">
+                <MapPin className="h-3.5 w-3.5 text-seve" />
+                {[product.store.city, product.store.province, product.store.country].filter(Boolean).join(', ') || 'Localisation à confirmer'}
+              </span>
               <OnlineBadge
                 compact
                 isOnline={ownerPresence?.isOnline}
@@ -708,7 +801,7 @@ export function ProductDetailPage() {
                 <span>Téléchargement Numérique Direct · Aucune livraison requise ($0)</span>
               </p>
               <p className="text-encre/80 mt-1 leading-relaxed">
-                Livre / Document PDF ({product.digitalFileSize || '18 Mo'}). Juste après validation de votre paiement (Airtel Money, M-Pesa Vodacom, Orange Money, MTN MoMo ou Carte), votre lien de téléchargement direct est activé et transmis par SMS Africa’s Talking.
+                Livre / Document PDF ({product.digitalFileSize || '18 Mo'}). Juste après validation de votre paiement (Airtel Money, M-Pesa Vodacom, Orange Money, MTN MoMo ou Carte), votre lien de téléchargement direct est activé et transmis par SMS.
               </p>
             </div>
           )}

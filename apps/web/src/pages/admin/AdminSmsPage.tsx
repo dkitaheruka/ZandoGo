@@ -120,7 +120,7 @@ export function AdminSmsPage() {
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-6">
           <div>
             <p className="text-xs uppercase font-display font-semibold tracking-wider text-safran">
-              Passerelle Télécom Africa’s Talking
+              Passerelle SMS ZandoGo
             </p>
             <h1 className="mt-1 font-display text-2xl lg:text-3xl font-bold text-white tracking-tight">
               Console SMS RDC, Rapports &amp; Opt-Outs

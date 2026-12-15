@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsIn,
@@ -7,6 +8,7 @@ import {
   IsOptional,
   IsString,
   MaxLength,
+  Matches,
   MinLength,
   ValidateNested,
 } from 'class-validator';
@@ -46,8 +48,24 @@ export class AssistantChatDto {
   currentRoute?: string;
 
   @IsOptional()
-  @IsIn(['fr', 'sw', 'ln', 'en'])
-  language?: 'fr' | 'sw' | 'ln' | 'en';
+  @IsString()
+  @MaxLength(80)
+  @Matches(/^[\p{L}\p{M}\s().-]+$/u)
+  language?: string;
+}
+
+export class TranslateInterfaceDto {
+  @IsString()
+  @MinLength(2)
+  @MaxLength(80)
+  @Matches(/^[\p{L}\p{M}\s().-]+$/u)
+  language!: string;
+
+  @IsArray()
+  @ArrayMaxSize(40)
+  @IsString({ each: true })
+  @MaxLength(500, { each: true })
+  texts!: string[];
 }
 
 export class GenerateProductDescriptionDto {
@@ -152,8 +170,10 @@ export class SuggestReplyDto {
   preferredModel?: string;
 
   @IsOptional()
-  @IsIn(['fr', 'sw', 'ln', 'en'])
-  language?: 'fr' | 'sw' | 'ln' | 'en';
+  @IsString()
+  @MaxLength(80)
+  @Matches(/^[\p{L}\p{M}\s().-]+$/u)
+  language?: string;
 }
 
 export class UpdateAiSettingsDto {
@@ -173,11 +193,16 @@ export class TranslateChatMessageDto {
   text!: string;
 
   @IsOptional()
-  @IsIn(['auto', 'fr', 'sw', 'ln', 'en'])
-  sourceLanguage?: 'auto' | 'fr' | 'sw' | 'ln' | 'en';
+  @IsString()
+  @MaxLength(80)
+  @Matches(/^(auto|[\p{L}\p{M}\s().-]+)$/u)
+  sourceLanguage?: string;
 
-  @IsIn(['fr', 'sw', 'ln', 'en'])
-  targetLanguage!: 'fr' | 'sw' | 'ln' | 'en';
+  @IsString()
+  @MinLength(2)
+  @MaxLength(80)
+  @Matches(/^[\p{L}\p{M}\s().-]+$/u)
+  targetLanguage!: string;
 
   @IsOptional()
   @IsString()

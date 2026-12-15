@@ -113,6 +113,8 @@ export interface Product {
     ownerId?: string;
     rating?: number;
     city?: string;
+    province?: string | null;
+    country?: string | null;
     verifiedSupplier?: boolean;
     isCertified?: boolean;
     hasMonthlyAd?: boolean;
@@ -168,6 +170,8 @@ export interface VendorStore {
   storeName: string;
   slug: string;
   city?: string;
+  province?: string | null;
+  country?: string | null;
   description?: string | null;
   storeType?: 'RETAIL' | 'DIGITAL' | 'SERVICES' | 'LOGISTICS';
   enabledServices?: StoreServiceModule[];
@@ -399,8 +403,6 @@ export interface ChatMessage {
   attachmentUrl?: string | null;
   sourceLanguage?: string;
   translations?: Record<string, string>;
-  translationEngine?: string;
-  translationModel?: string;
   location?: SharedLocation;
   deliveryProposal?: DeliveryFeeProposal;
   createdAt: string;

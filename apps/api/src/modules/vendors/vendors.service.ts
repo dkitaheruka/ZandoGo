@@ -113,7 +113,9 @@ export class VendorsService {
           storeName: dto.storeName,
           slug: dto.slug,
           description: dto.description,
-          city: dto.city?.trim() || 'Goma',
+          city: dto.city?.trim() || null,
+          province: dto.province?.trim() || null,
+          country: dto.country?.trim() || null,
           fulfillmentMode: dto.fulfillmentMode ?? 'SELF_SHIP',
           commissionRate: pricing.defaultCommissionPercent,
           status: StoreStatus.PENDING,
@@ -302,6 +304,48 @@ export class VendorsService {
       where: { status: StoreStatus.PENDING },
       include: { owner: { select: { id: true, fullName: true, email: true, phone: true } } },
       orderBy: { createdAt: 'asc' },
+    });
+  }
+
+  async listPublicStores() {
+    const stores = await this.prisma.vendorStore.findMany({
+      where: { status: StoreStatus.ACTIVE },
+      select: {
+        id: true,
+        storeName: true,
+        slug: true,
+        description: true,
+        city: true,
+        province: true,
+        country: true,
+        logoUrl: true,
+        isCertified: true,
+        _count: { select: { products: { where: { status: 'ACTIVE' } } } },
+      },
+      orderBy: [{ isCertified: 'desc' }, { storeName: 'asc' }],
+      take: 100,
+    });
+    if (!stores.length) return [];
+
+    const settings = await this.prisma.platformSetting.findMany({
+      where: { key: { in: stores.map((store) => `store_transport:${store.id}`) } },
+      select: { key: true, value: true },
+    });
+    const transportByStoreId = new Map(
+      settings.map((setting) => [setting.key.slice('store_transport:'.length), setting.value as any]),
+    );
+
+    return stores.map((store) => {
+      const transport = transportByStoreId.get(store.id);
+      const { _count, ...publicStore } = store;
+      return {
+        ...publicStore,
+        productCount: store._count.products,
+        isTransportAgency: Boolean(transport?.isTransportAgency),
+        transportDestinations: Array.isArray(transport?.transportDestinations)
+          ? transport.transportDestinations
+          : [],
+      };
     });
   }
 

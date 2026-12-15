@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
 import { Type } from 'class-transformer';
-import { IsBoolean, IsIn, IsNumber, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsIn, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { AuthenticatedUser, CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ChatGateway } from './chat.gateway';
@@ -19,11 +19,15 @@ class SendChatMessageDto {
   attachmentUrl?: string;
 
   @IsOptional()
-  @IsIn(['fr', 'ln', 'sw', 'en'])
+  @IsString()
+  @MaxLength(80)
+  @Matches(/^(auto|[\p{L}\p{M}\s().-]+)$/u)
   senderLanguage?: string;
 
   @IsOptional()
-  @IsIn(['fr', 'ln', 'sw', 'en'])
+  @IsString()
+  @MaxLength(80)
+  @Matches(/^(auto|[\p{L}\p{M}\s().-]+)$/u)
   targetLanguage?: string;
 
   @IsOptional()
@@ -37,7 +41,10 @@ class SendChatMessageDto {
 }
 
 class TranslateChatMessageBodyDto {
-  @IsIn(['fr', 'ln', 'sw', 'en'])
+  @IsString()
+  @MinLength(2)
+  @MaxLength(80)
+  @Matches(/^[\p{L}\p{M}\s().-]+$/u)
   targetLanguage: string;
 
   @IsOptional()
@@ -49,10 +56,14 @@ class TranslateChatMessageBodyDto {
 class ShareLocationDto {
   @Type(() => Number)
   @IsNumber()
+  @Min(-90)
+  @Max(90)
   lat: number;
 
   @Type(() => Number)
   @IsNumber()
+  @Min(-180)
+  @Max(180)
   lng: number;
 
   @IsOptional()

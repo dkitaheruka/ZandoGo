@@ -1,7 +1,7 @@
 const AI_MODEL_STORAGE_KEY = 'zandogo_preferred_ai_model';
 const AI_LANG_STORAGE_KEY = 'zandogo_preferred_ai_lang';
 
-export type AiLanguage = 'fr' | 'sw' | 'ln' | 'en';
+export type AiLanguage = string;
 
 export const AI_LANGUAGES: { code: AiLanguage; label: string }[] = [
   { code: 'fr', label: 'FR · Français' },
@@ -9,6 +9,32 @@ export const AI_LANGUAGES: { code: AiLanguage; label: string }[] = [
   { code: 'ln', label: 'LN · Lingala' },
   { code: 'en', label: 'EN · English' },
 ];
+
+const LANGUAGE_ALIASES: Record<string, string> = {
+  fr: 'fr', french: 'fr', francais: 'fr', 'français': 'fr',
+  en: 'en', english: 'en', anglais: 'en',
+  sw: 'sw', kiswahili: 'sw', swahili: 'sw',
+  ln: 'ln', lingala: 'ln',
+  es: 'es', spanish: 'es', espanol: 'es', 'español': 'es',
+  pt: 'pt', portuguese: 'pt', portugues: 'pt', 'português': 'pt',
+  de: 'de', german: 'de', deutsch: 'de',
+  ar: 'ar', arabic: 'ar', 'العربية': 'ar',
+  zh: 'zh', chinese: 'zh', '中文': 'zh',
+  rw: 'rw', kinyarwanda: 'rw', rn: 'rn', kirundi: 'rn',
+};
+
+export function normalizeLanguageKey(language?: string | null): string {
+  const normalized = String(language || '').trim().toLocaleLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  return LANGUAGE_ALIASES[normalized] || normalized;
+}
+
+export function getLanguageTranslation(translations: Record<string, string> | undefined, language: string): string | undefined {
+  if (!translations) return undefined;
+  if (translations[language]) return translations[language];
+  const targetKey = normalizeLanguageKey(language);
+  const match = Object.entries(translations).find(([key]) => normalizeLanguageKey(key) === targetKey);
+  return match?.[1];
+}
 
 export function getPreferredAiModel(): string {
   if (typeof window === 'undefined') return '';
@@ -34,13 +60,13 @@ export function setPreferredAiModel(model: string): void {
 }
 
 export function getPreferredAiLanguage(): AiLanguage {
-  if (typeof window === 'undefined') return 'fr';
+  if (typeof window === 'undefined') return 'auto';
   try {
     const raw = window.localStorage.getItem(AI_LANG_STORAGE_KEY);
-    if (raw === 'sw' || raw === 'ln' || raw === 'en' || raw === 'fr') return raw;
-    return 'fr';
+    if (raw && raw.length <= 80) return raw;
+    return 'auto';
   } catch {
-    return 'fr';
+    return 'auto';
   }
 }
 

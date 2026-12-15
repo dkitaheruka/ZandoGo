@@ -15,6 +15,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Video,
+  MapPin,
 } from 'lucide-react';
 import { useStore } from '../lib/store-context';
 import { useAuth } from '../lib/auth-context';
@@ -305,12 +306,6 @@ export function ProductCard({ product }: { product: Product }) {
                     <span>Certifié</span>
                   </span>
                 )}
-                {product.store.city && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="truncate text-encre/45">{product.store.city}</span>
-                  </>
-                )}
               </div>
               {rating && (
                 <span className="inline-flex items-center gap-0.5 text-[10px] font-display font-bold text-nuit shrink-0 tabular-nums">
@@ -319,6 +314,16 @@ export function ProductCard({ product }: { product: Product }) {
                 </span>
               )}
             </div>
+
+            {(product.store.city || product.store.province || product.store.country) && (
+              <div
+                className="mt-0.5 flex min-w-0 items-center gap-1 text-[9px] leading-tight text-encre/55"
+                title={[product.store.city, product.store.province, product.store.country].filter(Boolean).join(', ')}
+              >
+                <MapPin className="h-2.5 w-2.5 shrink-0 text-seve" />
+                <span className="truncate">{[product.store.city, product.store.province, product.store.country].filter(Boolean).join(', ')}</span>
+              </div>
+            )}
 
             <h2 className="mt-0.5 line-clamp-2 font-bold text-encre text-xs leading-snug group-hover:text-seve transition-colors">
               {product.title}

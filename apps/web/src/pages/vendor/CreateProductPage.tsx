@@ -21,7 +21,6 @@ import {
 } from 'lucide-react';
 import { VendorLayout } from '../../components/vendor/VendorLayout';
 import { api, isRealApiMode } from '../../lib/api';
-import { getPreferredAiModel } from '../../lib/ai-preference';
 import {
   acceptAttribute,
   dataUrlToFile,
@@ -195,7 +194,7 @@ export function CreateProductPage() {
     setAiStatusNote(null);
     try {
       const selectedCat = categories.find((c) => c.id === categoryId)?.name;
-      const { data } = await api.post<{ description: string; engine: string; model: string }>(
+      const { data } = await api.post<{ description: string }>(
         '/assistant/product-description',
         {
           title: title.trim(),
@@ -204,17 +203,14 @@ export function CreateProductPage() {
           audience,
           pricingUnit,
           basePriceUsd: basePriceUsd || undefined,
-          preferredModel: getPreferredAiModel() || undefined,
         },
       );
       setDescription(data.description);
-      setAiStatusNote(
-        `Texte rédigé via ${data.engine === 'ollama' ? `Ollama local (${data.model})` : `Modèle Cloud (${data.model})`}.`,
-      );
+      setAiStatusNote('Description générée. Relisez-la avant de publier votre offre.');
     } catch (err: any) {
       setAiStatusNote(
         err?.response?.data?.message ||
-          "Assistant IA indisponible : démarrez Ollama en local ou vérifiez la configuration serveur.",
+          "Assistant momentanément indisponible. Réessayez dans quelques instants.",
       );
     } finally {
       setAiGenerating(false);

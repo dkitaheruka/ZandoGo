@@ -21,6 +21,17 @@ export interface PlatformPricingConfig {
   updatedAt: string;
 }
 
+export interface PlatformSupportContact {
+  isActive: boolean;
+  serviceName: string;
+  address: string;
+  email: string;
+  phone: string;
+  whatsapp: string;
+  hours: string;
+  updatedAt?: string;
+}
+
 const DEFAULT_PRICING: Omit<PlatformPricingConfig, 'updatedAt'> = {
   storeCreationFeeUsd: 15,
   servicePhysicalFeeUsd: 15,
@@ -41,6 +52,49 @@ export class FinanceService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
   ) {}
+
+  async getSupportContact(): Promise<PlatformSupportContact> {
+    const setting = await this.prisma.platformSetting.findUnique({ where: { key: 'public_support_contact' } });
+    const value = (setting?.value as Partial<PlatformSupportContact> | null) ?? {};
+    return {
+      isActive: Boolean(value.isActive),
+      serviceName: value.serviceName?.trim() || 'Support ZandoGo',
+      address: value.address?.trim() || '',
+      email: value.email?.trim() || '',
+      phone: value.phone?.trim() || '',
+      whatsapp: value.whatsapp?.trim() || '',
+      hours: value.hours?.trim() || '',
+      ...(setting?.updatedAt ? { updatedAt: setting.updatedAt.toISOString() } : {}),
+    };
+  }
+
+  async updateSupportContact(admin: AuthenticatedUser, input: PlatformSupportContact): Promise<PlatformSupportContact> {
+    const value: PlatformSupportContact = {
+      isActive: input.isActive,
+      serviceName: input.serviceName.trim(),
+      address: input.address.trim(),
+      email: input.email.trim(),
+      phone: input.phone.trim(),
+      whatsapp: input.whatsapp.trim(),
+      hours: input.hours.trim(),
+    };
+    if (value.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.email)) {
+      throw new BadRequestException('Adresse e-mail de support invalide.');
+    }
+    const saved = await this.prisma.platformSetting.upsert({
+      where: { key: 'public_support_contact' },
+      update: { value: value as any, updatedBy: admin.id },
+      create: { key: 'public_support_contact', value: value as any, updatedBy: admin.id },
+    });
+    await this.audit.log({
+      actorUserId: admin.id,
+      action: 'platform_support_contact.update',
+      entityType: 'PlatformSetting',
+      entityId: 'public_support_contact',
+      afterState: value,
+    });
+    return { ...value, updatedAt: saved.updatedAt.toISOString() };
+  }
 
   async getPlatformPricing(): Promise<PlatformPricingConfig> {
     const setting = await this.prisma.platformSetting.findUnique({

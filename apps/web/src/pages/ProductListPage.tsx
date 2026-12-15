@@ -1,9 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Search, Package, FileText, Sparkles, Layers, Heart, Scale, MapPin, Truck, X } from 'lucide-react';
+import { Search, Package, Sparkles, Layers, Scale, X } from 'lucide-react';
 import { ProductCard } from '../components/ProductCard';
 import { api } from '../lib/api';
-import { getPreferredAiModel } from '../lib/ai-preference';
 import { useStore } from '../lib/store-context';
 import type { Product } from '../lib/types';
 
@@ -18,6 +17,7 @@ export function ProductListPage() {
   const urlCategory = searchParams.get('category') || 'ALL';
   const urlAudience = (searchParams.get('audience')?.toUpperCase() || 'ALL') as AudienceFilter;
   const urlFavorites = searchParams.get('favorites') === '1';
+  const urlStoreId = searchParams.get('storeId') || '';
 
   const { wishlistIds, compareProducts, setCompareOpen } = useStore();
   const [products, setProducts] = useState<Product[]>([]);
@@ -35,12 +35,11 @@ export function ProductListPage() {
   const [sortBy, setSortBy] = useState<SortKey>('RELEVANCE');
   const [favoritesOnly, setFavoritesOnly] = useState<boolean>(urlFavorites);
   const [transportOnly, setTransportOnly] = useState<boolean>(searchParams.get('transport') === '1');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [maxPriceUsd, setMaxPriceUsd] = useState<number | null>(null);
   const [aiSearching, setAiSearching] = useState(false);
   const [aiSearchBanner, setAiSearchBanner] = useState<{
     explanation: string;
-    engine: string;
-    model: string;
   } | null>(null);
   const [aiSearchError, setAiSearchError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
@@ -84,7 +83,7 @@ export function ProductListPage() {
     setLoading(true);
     setError(null);
     api
-      .get<Product[]>('/products', { params: query ? { search: query } : {} })
+      .get<Product[]>('/products', { params: { ...(query ? { search: query } : {}), ...(urlStoreId ? { storeId: urlStoreId } : {}) } })
       .then(({ data }) => {
         if (active) setProducts(data || []);
       })
@@ -97,7 +96,7 @@ export function ProductListPage() {
     return () => {
       active = false;
     };
-  }, [query, retryKey]);
+  }, [query, retryKey, urlStoreId]);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -128,11 +127,8 @@ export function ProductListPage() {
         transportOnly: boolean;
         categoryId: string;
         explanation: string;
-        engine: string;
-        model: string;
       }>('/assistant/smart-search', {
         query: trimmed,
-        preferredModel: getPreferredAiModel() || undefined,
       });
 
       setQuery(data.searchQuery || '');
@@ -143,8 +139,6 @@ export function ProductListPage() {
       setMaxPriceUsd(typeof data.maxPriceUsd === 'number' && data.maxPriceUsd > 0 ? data.maxPriceUsd : null);
       setAiSearchBanner({
         explanation: data.explanation,
-        engine: data.engine,
-        model: data.model,
       });
 
       const next = new URLSearchParams();
@@ -153,11 +147,12 @@ export function ProductListPage() {
       if (data.categoryId && data.categoryId !== 'ALL') next.set('category', data.categoryId);
       if (data.audience && data.audience !== 'ALL') next.set('audience', data.audience);
       if (data.transportOnly) next.set('transport', '1');
+      if (urlStoreId) next.set('storeId', urlStoreId);
       setSearchParams(next);
     } catch (err: any) {
       setAiSearchError(
         err?.response?.data?.message ||
-          "Recherche IA indisponible : démarrez Ollama en local ou vérifiez le service en ligne.",
+          "Recherche assistée momentanément indisponible. Essayez une recherche classique ou réessayez plus tard.",
       );
     } finally {
       setAiSearching(false);
@@ -173,6 +168,7 @@ export function ProductListPage() {
     setSelectedCity('ALL');
     setFavoritesOnly(false);
     setTransportOnly(false);
+    setFiltersOpen(false);
     setMaxPriceUsd(null);
     setAiSearchBanner(null);
     setAiSearchError(null);
@@ -207,6 +203,8 @@ export function ProductListPage() {
     new Set(products.map((p) => p.store.city).filter((c): c is string => Boolean(c))),
   );
 
+  const activeFilterCount = [typeFilter !== 'ALL', selectedCategory !== 'ALL', audienceFilter !== 'ALL', selectedCity !== 'ALL', favoritesOnly, transportOnly, maxPriceUsd !== null].filter(Boolean).length;
+
   const filteredProducts = products
     .filter((p) => {
       if (typeFilter !== 'ALL' && p.productType !== typeFilter) return false;
@@ -234,7 +232,7 @@ export function ProductListPage() {
     });
 
   return (
-    <section className="mx-auto max-w-7xl px-6 py-6">
+    <section className="mx-auto max-w-7xl px-3 py-5 sm:px-6 sm:py-6">
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-encre/10 pb-5">
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold text-seve uppercase tracking-wider">
@@ -305,11 +303,6 @@ export function ProductListPage() {
             )}
           </div>
           <div className="flex items-center gap-3">
-            <span className="text-[10px] font-mono text-brume/60">
-              {aiSearchBanner.engine === 'ollama'
-                ? `Ollama local (${aiSearchBanner.model})`
-                : `Cloud (${aiSearchBanner.model})`}
-            </span>
             <button
               type="button"
               onClick={resetAllFilters}
@@ -321,177 +314,69 @@ export function ProductListPage() {
         </div>
       )}
 
-      {/* Type Tabs + Secondary Filters */}
-      <div className="mt-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-1.5 p-1 bg-encre/5 rounded-card overflow-x-auto text-xs">
-            <button
-              type="button"
-              onClick={() => handleSelectType('ALL')}
-              className={`px-3.5 py-1.5 rounded-lg transition font-medium whitespace-nowrap ${
-                typeFilter === 'ALL' ? 'bg-white text-nuit shadow-xs font-bold' : 'text-encre/70 hover:text-encre'
-              }`}
-            >
-              Toutes ({products.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSelectType('PHYSICAL')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition font-medium whitespace-nowrap ${
-                typeFilter === 'PHYSICAL' ? 'bg-white text-nuit shadow-xs font-bold' : 'text-encre/70 hover:text-encre'
-              }`}
-            >
-              <Package className="w-3.5 h-3.5 text-seve" />
-              <span>Physiques ({products.filter((p) => p.productType === 'PHYSICAL').length})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSelectType('DIGITAL')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition font-medium whitespace-nowrap ${
-                typeFilter === 'DIGITAL' ? 'bg-white text-nuit shadow-xs font-bold' : 'text-encre/70 hover:text-encre'
-              }`}
-            >
-              <FileText className="w-3.5 h-3.5 text-encre/70" />
-              <span>PDF & Digitaux ({products.filter((p) => p.productType === 'DIGITAL').length})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSelectType('SERVICE')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition font-medium whitespace-nowrap ${
-                typeFilter === 'SERVICE' ? 'bg-white text-nuit shadow-xs font-bold' : 'text-encre/70 hover:text-encre'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5 text-safran" />
-              <span>Services ({products.filter((p) => p.productType === 'SERVICE').length})</span>
-            </button>
-          </div>
-
-          {/* City, Sort, Favorites */}
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <button
-              type="button"
-              onClick={() => setTransportOnly((v) => !v)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-card border transition font-medium ${
-                transportOnly
-                  ? 'bg-seve text-brume border-seve font-bold'
-                  : 'bg-white text-encre/80 border-encre/15 hover:border-seve'
-              }`}
-            >
-              <Truck className="w-3.5 h-3.5" />
-              <span>Agences de Transport</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setFavoritesOnly((v) => !v)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-card border transition font-medium ${
-                favoritesOnly
-                  ? 'bg-wax text-white border-wax'
-                  : 'bg-white text-encre/80 border-encre/15 hover:border-wax/50'
-              }`}
-            >
-              <Heart className={`w-3.5 h-3.5 ${favoritesOnly ? 'fill-white' : 'text-wax'}`} />
-              <span>Favoris ({wishlistIds.length})</span>
-            </button>
-
-            <div className="inline-flex items-center gap-1.5 rounded-card border border-encre/15 bg-white px-3 py-1.5">
-              <MapPin className="w-3.5 h-3.5 text-seve" />
-              <select
-                value={selectedCity}
-                onChange={(e) => setSelectedCity(e.target.value)}
-                className="bg-transparent outline-none text-xs font-medium text-encre"
-                aria-label="Filtrer par ville"
-              >
-                <option value="ALL">Toutes les villes</option>
-                {cities.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
+      {/* One compact, expandable catalogue filter bar */}
+      <div className="sticky top-[calc(10.25rem+env(safe-area-inset-top))] z-20 -mx-3 mt-4 border-y border-encre/10 bg-brume/95 px-3 py-2 shadow-sm backdrop-blur-md sm:top-[calc(12.5rem+env(safe-area-inset-top))] sm:-mx-6 sm:px-6 lg:static lg:mx-0 lg:rounded-xl lg:border lg:bg-white/95 lg:px-3 lg:shadow-xs">
+        <div className="flex min-h-10 items-center gap-2">
+          <label className="sr-only" htmlFor="catalogue-type-filter">Type d’offre</label>
+          <select id="catalogue-type-filter" value={typeFilter} onChange={(event) => handleSelectType(event.target.value as TypeFilter)} className="min-h-10 max-w-[9rem] rounded-lg border border-encre/15 bg-white px-2.5 text-xs font-semibold text-nuit outline-none focus:border-seve">
+            <option value="ALL">Tous les types</option>
+            <option value="PHYSICAL">Produits ({products.filter((product) => product.productType === 'PHYSICAL').length})</option>
+            <option value="DIGITAL">PDF & numériques ({products.filter((product) => product.productType === 'DIGITAL').length})</option>
+            <option value="SERVICE">Services ({products.filter((product) => product.productType === 'SERVICE').length})</option>
+          </select>
+          <button type="button" onClick={() => setFiltersOpen((open) => !open)} aria-expanded={filtersOpen} aria-controls="catalogue-more-filters" className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg border border-encre/15 bg-white px-3 text-xs font-semibold text-nuit hover:border-seve">
+            <Layers className="h-3.5 w-3.5 text-seve" />
+            Filtres{activeFilterCount > 0 ? ' (' + activeFilterCount + ')' : ''}
+          </button>
+          <span className="ml-auto shrink-0 text-[11px] font-medium text-encre/60" aria-live="polite">
+            {filteredProducts.length} résultat{filteredProducts.length > 1 ? 's' : ''}
+          </span>
+          {activeFilterCount > 0 && <button type="button" onClick={resetAllFilters} className="min-h-10 shrink-0 px-2 text-[11px] font-semibold text-seve hover:underline">Effacer</button>}
+        </div>
+        {filtersOpen && (
+          <div id="catalogue-more-filters" className="mt-2 grid grid-cols-1 gap-2 border-t border-encre/10 pt-3 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="text-[10px] font-semibold text-encre/60">
+              Catégorie
+              <select value={selectedCategory} onChange={(event) => handleSelectCategory(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border border-encre/15 bg-white px-2.5 text-xs text-nuit outline-none focus:border-seve">
+                <option value="ALL">Toutes les catégories</option>
+                {categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
               </select>
-            </div>
-
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortKey)}
-              className="rounded-card border border-encre/15 bg-white px-3 py-1.5 text-xs font-medium text-encre outline-none"
-              aria-label="Trier par"
-            >
-              <option value="RELEVANCE">Tri : Pertinence</option>
-              <option value="PRICE_ASC">Prix croissant</option>
-              <option value="PRICE_DESC">Prix décroissant</option>
-              <option value="RATING">Mieux notés</option>
-            </select>
+            </label>
+            <label className="text-[10px] font-semibold text-encre/60">
+              Ville de la boutique
+              <select value={selectedCity} onChange={(event) => setSelectedCity(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border border-encre/15 bg-white px-2.5 text-xs text-nuit outline-none focus:border-seve">
+                <option value="ALL">Toutes les villes</option>
+                {cities.map((city) => <option key={city} value={city}>{city}</option>)}
+              </select>
+            </label>
+            <label className="text-[10px] font-semibold text-encre/60">
+              Segment
+              <select value={audienceFilter} onChange={(event) => handleSelectAudience(event.target.value as AudienceFilter)} className="mt-1 min-h-10 w-full rounded-lg border border-encre/15 bg-white px-2.5 text-xs text-nuit outline-none focus:border-seve">
+                <option value="ALL">Tous les segments</option>
+                <option value="WOMEN">Mode & habits femme</option>
+                <option value="MEN">Mode & habits homme</option>
+                <option value="PRO">Services, livres & entreprises</option>
+              </select>
+            </label>
+            <label className="text-[10px] font-semibold text-encre/60">
+              Trier par
+              <select value={sortBy} onChange={(event) => setSortBy(event.target.value as SortKey)} className="mt-1 min-h-10 w-full rounded-lg border border-encre/15 bg-white px-2.5 text-xs text-nuit outline-none focus:border-seve">
+                <option value="RELEVANCE">Pertinence</option>
+                <option value="PRICE_ASC">Prix croissant</option>
+                <option value="PRICE_DESC">Prix décroissant</option>
+                <option value="RATING">Mieux notés</option>
+              </select>
+            </label>
+            <label className="flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border border-encre/10 bg-white px-3 text-xs font-medium text-encre/80">
+              <input type="checkbox" checked={favoritesOnly} onChange={(event) => setFavoritesOnly(event.target.checked)} className="h-4 w-4 accent-[#176B4D]" />
+              Favoris uniquement ({wishlistIds.length})
+            </label>
+            <label className="flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border border-encre/10 bg-white px-3 text-xs font-medium text-encre/80">
+              <input type="checkbox" checked={transportOnly} onChange={(event) => setTransportOnly(event.target.checked)} className="h-4 w-4 accent-[#176B4D]" />
+              Agences de transport
+            </label>
           </div>
-        </div>
-
-        {/* Category Pills + Segment (Femme / Homme / Pro) */}
-        <div className="space-y-2.5">
-          {categories.length > 0 && (
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 text-xs">
-              <button
-                type="button"
-                onClick={() => handleSelectCategory('ALL')}
-                className={`px-3 py-1 rounded-full border whitespace-nowrap transition ${
-                  selectedCategory === 'ALL'
-                    ? 'bg-nuit text-brume border-nuit font-semibold'
-                    : 'bg-white text-encre/70 border-encre/15 hover:border-seve'
-                }`}
-              >
-                Toutes catégories
-              </button>
-              {categories.map((cat) => (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => handleSelectCategory(cat.id)}
-                  className={`px-3 py-1 rounded-full border whitespace-nowrap transition ${
-                    selectedCategory === cat.id
-                      ? 'bg-nuit text-brume border-nuit font-semibold'
-                      : 'bg-white text-encre/70 border-encre/15 hover:border-seve'
-                  }`}
-                >
-                  {cat.name}
-                </button>
-              ))}
-              <span className="ml-auto text-xs text-encre/60 font-mono tabular-nums whitespace-nowrap pl-2">
-                {filteredProducts.length} résultat{filteredProducts.length > 1 ? 's' : ''}
-              </span>
-            </div>
-          )}
-
-          {/* Segment / Audience filter */}
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-encre/55 font-semibold uppercase tracking-wider mr-1">Segment :</span>
-              {(
-                [
-                  ['ALL', 'Tous segments'],
-                  ['WOMEN', 'Mode & Habits Femme'],
-                  ['MEN', 'Mode & Habits Homme'],
-                  ['PRO', 'Services, Livres & Entreprises'],
-                ] as [AudienceFilter, string][]
-              ).map(([val, label]) => (
-                <button
-                  key={val}
-                  type="button"
-                  onClick={() => handleSelectAudience(val)}
-                  className={`px-2.5 py-1 rounded-card border transition font-medium ${
-                    audienceFilter === val
-                      ? 'bg-seve text-brume border-seve font-semibold'
-                      : 'bg-white text-encre/75 border-encre/15 hover:border-seve/50'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            <span className="text-[11px] text-encre/60 font-medium">
-              Les produits des vendeurs en publicité mensuelle (« Sponsorisé ») s’affichent en premier · Sceau « Vendeur Certifié » sur les boutiques certifiées
-            </span>
-          </div>
-        </div>
+        )}
       </div>
 
       {error && (
@@ -533,7 +418,7 @@ export function ProductListPage() {
 
       {/* Floating Compare Bar */}
       {compareProducts.length > 0 && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-30 bg-nuit text-brume px-5 py-3 rounded-card shadow-2xl border border-white/15 flex items-center gap-4 text-xs">
+        <div className="fixed bottom-[calc(10rem+env(safe-area-inset-bottom))] left-1/2 z-30 flex max-w-[calc(100vw-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-3 rounded-card border border-white/15 bg-nuit px-3 py-2.5 text-xs text-brume shadow-2xl sm:bottom-5 sm:flex-nowrap sm:gap-4 sm:px-5 sm:py-3">
           <div className="flex items-center gap-2">
             <Scale className="w-4 h-4 text-safran" />
             <span className="font-display font-semibold">

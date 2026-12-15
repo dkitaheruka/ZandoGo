@@ -16,6 +16,7 @@ import {
   Banknote,
   MessageSquareCode,
   Radio,
+  LifeBuoy,
 } from 'lucide-react';
 import { useAuth } from '../../lib/auth-context';
 import { PWAInstallButton } from '../PWAInstallButton';
@@ -33,6 +34,7 @@ const ADMIN_NAV = [
   { to: '/admin/exchange-rate', label: 'Taux de change USD/CDF', icon: ArrowLeftRight },
   { to: '/admin/sms', label: 'Passerelle SMS RDC', icon: MessageSquareCode },
   { to: '/admin/ai-logs', label: 'Journal Messages IA', icon: Bot },
+  { to: '/admin/support', label: 'Contact & Support public', icon: LifeBuoy },
 ];
 
 export function AdminLayout({ children }: { children: ReactNode }) {

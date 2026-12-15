@@ -28,6 +28,7 @@ import {
   SmartSearchDto,
   SuggestReplyDto,
   TranslateChatMessageDto,
+  TranslateInterfaceDto,
   UpdateAiSettingsDto,
 } from './dto/assistant.dto';
 
@@ -239,7 +240,7 @@ export class AssistantService {
   ): Promise<string> {
     if (!this.aiClient) {
       throw new ServiceUnavailableException(
-        "Aucun moteur IA en ligne n'est configuré (vérifiez la clé serveur ou démarrez Ollama en local).",
+        "L'assistant est momentanément indisponible. Réessayez dans quelques instants.",
       );
     }
 
@@ -260,7 +261,7 @@ export class AssistantService {
       });
       const text = (response.text || '').trim();
       if (!text) {
-        throw new BadGatewayException("Le modèle en ligne n'a retourné aucun texte.");
+        throw new BadGatewayException("L'assistant n'a pas pu préparer une réponse. Réessayez.");
       }
       return text;
     } catch (err: any) {
@@ -288,7 +289,7 @@ export class AssistantService {
 
     if (!status.available || !status.activeModel) {
       throw new ServiceUnavailableException(
-        "Aucun modèle IA détecté : démarrez Ollama en local (ex: 'ollama run qwen2.5:7b') ou configurez la clé cloud serveur.",
+        "L'assistant est momentanément indisponible. Réessayez dans quelques instants.",
       );
     }
 
@@ -303,7 +304,7 @@ export class AssistantService {
           return { reply, engine: 'gemini', model: CLOUD_MODEL };
         }
         throw new BadGatewayException(
-          `Erreur du modèle local Ollama (${status.activeModel}). Vérifiez qu'Ollama répond sur ${this.ollamaBaseUrl}.`,
+          "L'assistant est momentanément indisponible. Réessayez dans quelques instants.",
         );
       }
     }
@@ -471,8 +472,6 @@ export class AssistantService {
 
     return {
       reply: result.reply,
-      engine: result.engine,
-      model: result.model,
       persisted: Boolean(userId && sessionId),
     };
   }
@@ -501,8 +500,6 @@ export class AssistantService {
         id: m.id,
         role: m.role === 'assistant' ? 'assistant' : 'user',
         content: m.content,
-        engine: m.engine || undefined,
-        model: m.model || undefined,
         createdAt: m.createdAt,
       })),
     };
@@ -551,8 +548,6 @@ export class AssistantService {
 
     return {
       description: result.reply,
-      engine: result.engine,
-      model: result.model,
     };
   }
 
@@ -583,7 +578,7 @@ export class AssistantService {
     const status = await this.getStatus(preferredModel);
     if (!status.available || !status.activeModel) {
       throw new ServiceUnavailableException(
-        "Aucun modèle IA détecté (Ollama local ou clé cloud) pour analyser ce litige.",
+        "L’analyse est momentanément indisponible. Réessayez dans quelques instants.",
       );
     }
 
@@ -635,7 +630,7 @@ export class AssistantService {
         };
       } catch (err: any) {
         this.logger.warn(`Analyse litige Gemini échouée: ${err?.message}`);
-        throw new BadGatewayException("Impossible d'analyser ce litige avec le modèle en ligne.");
+        throw new BadGatewayException("Impossible d’analyser ce litige pour le moment.");
       }
     }
 
@@ -696,7 +691,7 @@ export class AssistantService {
     const status = await this.getStatus(dto.preferredModel);
     if (!status.available || !status.activeModel) {
       throw new ServiceUnavailableException(
-        "Aucun modèle IA détecté : démarrez Ollama en local ou configurez la clé cloud serveur.",
+        "L'assistant est momentanément indisponible. Réessayez dans quelques instants.",
       );
     }
 
@@ -714,7 +709,7 @@ export class AssistantService {
       `Règles : searchQuery doit contenir uniquement 0 à 3 mots-clés essentiels pour le filtre texte (ou "" si le filtre par type/catégorie/prix suffit) ; maxPriceUsd est un nombre positif si un budget maximum est mentionné, sinon null ; transportOnly = true uniquement si la recherche porte sur un transporteur, déménagement, colis ou trajet.`,
     ].join('\n\n');
 
-    const sanitize = (raw: any, engine: ActiveAiEngine, model: string) => {
+    const sanitize = (raw: any) => {
       const productType = ['ALL', 'PHYSICAL', 'DIGITAL', 'SERVICE'].includes(raw?.productType)
         ? raw.productType
         : 'ALL';
@@ -736,8 +731,6 @@ export class AssistantService {
           typeof raw?.explanation === 'string' && raw.explanation.trim()
             ? raw.explanation.trim()
             : 'Filtres intelligents appliqués à votre recherche.',
-        engine,
-        model,
       };
     };
 
@@ -773,10 +766,10 @@ export class AssistantService {
           },
         });
         const parsed = JSON.parse((res.text || '{}').trim());
-        return sanitize(parsed, 'gemini', CLOUD_MODEL);
+        return sanitize(parsed);
       } catch (err: any) {
         this.logger.warn(`Smart search Gemini échouée: ${err?.message}`);
-        throw new BadGatewayException("Impossible d'interpréter cette recherche avec le modèle en ligne.");
+        throw new BadGatewayException("Impossible d’interpréter la recherche pour le moment.");
       }
     }
 
@@ -792,7 +785,7 @@ export class AssistantService {
     if (match) {
       try {
         const parsed = JSON.parse(match[0]);
-        return sanitize(parsed, localOut.engine, localOut.model);
+        return sanitize(parsed);
       } catch {
         // fallback cleanly below
       }
@@ -812,8 +805,6 @@ export class AssistantService {
         categoryId: 'ALL',
         explanation: 'Recherche textuelle appliquée au catalogue ZandoGo.',
       },
-      localOut.engine,
-      localOut.model,
     );
   }
 
@@ -854,52 +845,43 @@ export class AssistantService {
     const cleaned = result.reply.replace(/^["«\s]+|["»\s]+$/g, '').trim();
     return {
       suggestion: cleaned || result.reply,
-      engine: result.engine,
-      model: result.model,
     };
   }
 
   async translateChatMessage(dto: TranslateChatMessageDto): Promise<{
     originalText: string;
     translatedText: string;
-    detectedLanguage: SupportedAiLanguage;
-    targetLanguage: SupportedAiLanguage;
-    engine: ActiveAiEngine;
-    model: string | null;
+    detectedLanguage: string;
+    targetLanguage: string;
   }> {
     const rawText = dto.text.trim();
-    const targetLanguage = normalizeAiLanguage(dto.targetLanguage);
-    const explicitSource =
-      dto.sourceLanguage && dto.sourceLanguage !== 'auto'
-        ? normalizeAiLanguage(dto.sourceLanguage)
-        : null;
+    const targetLanguage = dto.targetLanguage.trim().slice(0, 80);
+    const explicitSource = dto.sourceLanguage && dto.sourceLanguage !== 'auto' ? dto.sourceLanguage : null;
 
-    if (explicitSource && explicitSource === targetLanguage) {
+    if (explicitSource && explicitSource.toLowerCase() === targetLanguage.toLowerCase()) {
       return {
         originalText: rawText,
         translatedText: rawText,
-        detectedLanguage: explicitSource,
+        detectedLanguage: normalizeAiLanguage(explicitSource),
         targetLanguage,
-        engine: 'none',
-        model: null,
       };
     }
 
     const status = await this.getStatus(dto.preferredModel);
     if (!status.available || !status.activeModel) {
       throw new ServiceUnavailableException(
-        "Aucun moteur IA détecté pour la traduction automatique : démarrez Ollama en local ou configurez la clé cloud serveur.",
+        "La traduction est momentanément indisponible. Réessayez dans quelques instants.",
       );
     }
 
-    const targetLabel = AI_LANGUAGE_LABELS[targetLanguage];
+    const targetLabel = AI_LANGUAGE_LABELS[targetLanguage as SupportedAiLanguage] || targetLanguage;
     const protectedTokens = extractProtectedTokens(rawText);
     const sourceHint = explicitSource
-      ? `Langue source déclarée : ${AI_LANGUAGE_LABELS[explicitSource]} (${explicitSource}).`
+      ? `Langue source déclarée : ${AI_LANGUAGE_LABELS[explicitSource as SupportedAiLanguage] || explicitSource}.`
       : `Détecte automatiquement la langue source parmi : fr (Français), ln (Lingala de RDC), sw (Kiswahili de RDC), en (English).`;
 
     const prompt = [
-      `Traduis fidèlement ce message de discussion commerciale ZandoGo (RDC) vers ${targetLabel} (${targetLanguage}).`,
+      `Traduis fidèlement ce message de discussion commerciale ZandoGo (RDC) vers ${targetLabel}.`,
       sourceHint,
       protectedTokens.length > 0
         ? `RÈGLE STRICTE : Conserve EXACTEMENT sans aucune modification ces montants/références/liens : ${protectedTokens.join(' | ')}`
@@ -917,7 +899,7 @@ export class AssistantService {
           contents: prompt,
           config: {
             systemInstruction:
-              `Tu es un traducteur commercial expert pour la RDC (Français ↔ Lingala ya Kinshasa/RDC ↔ Kiswahili ya Kongo ↔ English). Sois naturel, poli et fidèle aux prix, quantités et repères.`,
+              `Tu es un traducteur commercial expert. Traduis vers la langue demandée, quelle qu’elle soit. Sois naturel, poli et fidèle aux prix, quantités et repères.`,
             responseMimeType: 'application/json',
             responseSchema: {
               type: Type.OBJECT,
@@ -930,7 +912,7 @@ export class AssistantService {
           },
         });
         const parsed = JSON.parse((res.text || '{}').trim());
-        const detectedLanguage = normalizeAiLanguage(parsed.detectedLanguage || explicitSource);
+        const detectedLanguage = explicitSource || normalizeAiLanguage(parsed.detectedLanguage || explicitSource);
         const translatedText = String(parsed.translatedText || '').trim();
         if (!translatedText || !isValidTranslationOutput(translatedText, rawText)) {
           throw new BadGatewayException('La traduction générée n’a pas préservé les données du message.');
@@ -940,8 +922,6 @@ export class AssistantService {
           translatedText,
           detectedLanguage,
           targetLanguage,
-          engine: 'gemini',
-          model: CLOUD_MODEL,
         };
       } catch (err: any) {
         if (err instanceof BadGatewayException) throw err;
@@ -951,7 +931,7 @@ export class AssistantService {
     }
 
     const localSys =
-      "Tu es un traducteur commercial RDC (Français, Lingala, Kiswahili, English). Réponds STRICTEMENT en JSON valide sans texte autour avec les clés exactes: detectedLanguage ('fr'|'ln'|'sw'|'en') et translatedText (string). Conserve strictement tous les prix, montants, devises, références et URLs.";
+      "Tu es un traducteur commercial multilingue. Réponds STRICTEMENT en JSON valide sans texte autour avec les clés exactes: detectedLanguage ('fr'|'ln'|'sw'|'en') et translatedText (string). Traduis vers la langue demandée et conserve strictement les prix, montants, devises, références et URLs.";
     const localOut = await this.executeHybridText(
       localSys,
       [{ role: 'user', content: prompt }],
@@ -959,14 +939,14 @@ export class AssistantService {
     );
 
     const jsonMatch = localOut.reply.match(/\{[\s\S]*\}/);
-    let detectedLanguage: SupportedAiLanguage = explicitSource || 'fr';
+    let detectedLanguage: string = explicitSource || normalizeAiLanguage(explicitSource);
     let translatedText = localOut.reply.replace(/^["«\s]+|["»\s]+$/g, '').trim();
 
     if (jsonMatch) {
       try {
         const parsed = JSON.parse(jsonMatch[0]);
         if (parsed.detectedLanguage) {
-          detectedLanguage = normalizeAiLanguage(parsed.detectedLanguage);
+          detectedLanguage = explicitSource || normalizeAiLanguage(parsed.detectedLanguage);
         }
         if (typeof parsed.translatedText === 'string' && parsed.translatedText.trim()) {
           translatedText = parsed.translatedText.trim();
@@ -978,7 +958,7 @@ export class AssistantService {
 
     if (!isValidTranslationOutput(translatedText, rawText)) {
       throw new BadGatewayException(
-        'Le modèle local n’a pas retourné une traduction valide préservant les montants et liens.',
+        'La traduction n’a pas pu être vérifiée. Réessayez dans quelques instants.',
       );
     }
 
@@ -987,9 +967,26 @@ export class AssistantService {
       translatedText,
       detectedLanguage,
       targetLanguage,
-      engine: localOut.engine,
-      model: localOut.model,
     };
+  }
+
+  async translateInterface(dto: TranslateInterfaceDto): Promise<{ translations: string[] }> {
+    const texts = dto.texts.slice(0, 40).map((text) => text.trim());
+    if (!texts.length) return { translations: [] };
+    const result = await this.executeHybridText(
+      `Translate each interface string into ${dto.language}. Preserve placeholders, numbers, URLs, punctuation, and the order. Return only a JSON array of strings with exactly ${texts.length} entries. Do not explain.`,
+      [{ role: 'user', content: JSON.stringify(texts) }],
+    );
+    try {
+      const match = result.reply.match(/\[[\s\S]*\]/);
+      const parsed = match ? JSON.parse(match[0]) : null;
+      if (Array.isArray(parsed) && parsed.length === texts.length && parsed.every((item) => typeof item === 'string')) {
+        return { translations: parsed.map((item: string, index: number) => item.trim() || texts[index]) };
+      }
+    } catch {
+      // Report a translation failure instead of silently caching the source text as a translation.
+    }
+    throw new BadGatewayException('La traduction de l’interface est momentanément indisponible.');
   }
 
   async getAiSettings(): Promise<{

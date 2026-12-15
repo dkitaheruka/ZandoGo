@@ -62,7 +62,7 @@ export function CartPage() {
 
   if (!user) {
     return (
-      <div className="mx-auto max-w-2xl px-6 py-20 text-center">
+      <div className="mx-auto max-w-2xl px-3 py-8 text-center sm:px-6 sm:py-20">
         <ShoppingCart className="w-12 h-12 text-encre/30 mx-auto mb-3" />
         <h1 className="font-display text-2xl font-bold text-nuit">Votre panier ZandoGo</h1>
         <p className="mt-2 text-xs text-encre/60">
@@ -76,7 +76,7 @@ export function CartPage() {
   }
 
   if (loading) {
-    return <div className="mx-auto max-w-4xl px-6 py-20 text-encre/50 font-mono text-xs">Chargement du panier…</div>;
+    return <div className="mx-auto max-w-4xl px-3 py-8 text-encre/50 font-mono text-xs sm:px-6 sm:py-20">Chargement du panier…</div>;
   }
 
   const items = cart?.items ?? [];
@@ -84,7 +84,7 @@ export function CartPage() {
   const onlyDigital = items.length > 0 && items.every((item) => item.variant?.product?.productType === 'DIGITAL');
 
   return (
-    <div className="mx-auto max-w-5xl px-6 py-10">
+    <div className="mx-auto max-w-5xl px-3 py-4 sm:px-6 sm:py-8">
       <div className="flex items-center gap-2 text-xs font-semibold text-seve uppercase tracking-wider mb-1">
         <ShoppingCart className="w-4 h-4 text-seve" />
         <span>Panier d'Achats Sécurisé</span>

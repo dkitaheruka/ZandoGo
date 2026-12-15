@@ -69,7 +69,14 @@ export function isValidContextualMessage(
 }
 
 export function buildLanguageInstruction(language?: string): string {
-  switch (language) {
+  const requested = String(language || '').trim();
+  const normalized = requested.toLowerCase();
+  if (requested && !['auto', 'fr', 'sw', 'ln', 'en'].includes(normalized)) {
+    return `Réponds dans la langue demandée par l’utilisateur (${requested}). Si aucune langue n’est demandée explicitement, réponds dans la langue de son message. Garde un langage naturel, clair, poli et adapté au commerce.`;
+  }
+  switch (normalized) {
+    case 'auto':
+      return 'Détecte la langue du dernier message de l’utilisateur et réponds dans cette même langue, naturellement, clairement et avec politesse.';
     case 'sw':
       return 'Réponds en Kiswahili ya Kongo (Swahili de Goma/Est-RDC) naturel, clair, poli et commerçant.';
     case 'ln':

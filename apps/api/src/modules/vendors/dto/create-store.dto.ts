@@ -70,6 +70,16 @@ export class CreateStoreDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(80)
+  province?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  country?: string;
+
+  @IsOptional()
+  @IsString()
   @MaxLength(32)
   storeType?: string;
 

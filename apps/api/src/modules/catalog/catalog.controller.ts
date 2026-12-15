@@ -1,5 +1,5 @@
-import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
-import { IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { Body, Controller, Delete, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { IsInt, IsNumber, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { RoleName } from '@prisma/client';
 import { AuthenticatedUser, CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -9,6 +9,12 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { CatalogService } from './catalog.service';
 import { CreateCategoryDto } from './dto/create-category.dto';
 import { SetCommissionRuleDto } from './dto/set-commission-rule.dto';
+
+class SetPriceAlertDto {
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  targetPriceUsd: number;
+}
 
 class ProductQuery {
   @IsOptional()
@@ -84,6 +90,28 @@ export class CatalogController {
     @Body() dto: CreateReviewDto,
   ) {
     return this.catalog.addProductReview(user, id, dto.rating, dto.comment);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get('products/:id/price-alert')
+  getPriceAlert(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.catalog.getPriceAlert(user, id);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('products/:id/price-alert')
+  setPriceAlert(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: SetPriceAlertDto,
+  ) {
+    return this.catalog.setPriceAlert(user, id, dto.targetPriceUsd);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Delete('products/:id/price-alert')
+  deletePriceAlert(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.catalog.deletePriceAlert(user, id);
   }
 
   @UseGuards(OptionalJwtAuthGuard)

@@ -1,14 +1,16 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { GoogleLogin, GoogleOAuthProvider } from '@react-oauth/google';
 import { ShieldCheck } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth-context';
 
 export function RegisterPage() {
-  const { register, refreshUser } = useAuth();
+  const { register, loginWithGoogle, refreshUser } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const redirectTarget = searchParams.get('redirect') || '/';
+  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim();
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
@@ -93,8 +95,8 @@ export function RegisterPage() {
   }
 
   return (
-    <div className="mx-auto max-w-lg px-6 py-16">
-      <div className="rounded-card bg-white border border-encre/10 p-8 shadow-xs">
+    <div className="mx-auto max-w-lg px-3 py-6 sm:px-6 sm:py-16">
+      <div className="rounded-card bg-white border border-encre/10 p-4 shadow-xs sm:p-8">
         {!otpStep ? (
           <>
             <h1 className="font-display text-3xl font-bold text-nuit">Créer un compte</h1>
@@ -103,7 +105,7 @@ export function RegisterPage() {
             <form onSubmit={submit} className="mt-6 space-y-4 text-xs">
               <Field label="Nom complet" value={fullName} onChange={setFullName} required autoComplete="name" />
               <Field label="Adresse e-mail (requise pour acheter & retrouver vos adresses)" value={email} onChange={setEmail} type="email" required autoComplete="email" />
-              <Field label="Téléphone (+243 / SMS Africa's Talking)" value={phone} onChange={setPhone} type="tel" autoComplete="tel" />
+              <Field label="Téléphone (+243)" value={phone} onChange={setPhone} type="tel" autoComplete="tel" />
 
               <div>
                 <label htmlFor="register-password" className="mb-1.5 block font-semibold text-encre/80">Mot de passe (10 caractères minimum)</label>
@@ -143,6 +145,38 @@ export function RegisterPage() {
                 {loading ? 'Création du compte…' : 'Créer mon compte'}
               </button>
             </form>
+
+            {googleClientId && (
+              <div className="mt-5 border-t border-encre/10 pt-5">
+                <p className="mb-1 text-center text-xs font-semibold text-nuit">Continuer avec un compte existant</p>
+                <p className="mb-4 text-center text-[11px] text-encre/55">Google retrouve automatiquement votre compte si l’adresse e-mail correspond.</p>
+                <div className="flex justify-center">
+                  <GoogleOAuthProvider clientId={googleClientId}>
+                    <GoogleLogin
+                      text="continue_with"
+                      onSuccess={async ({ credential }) => {
+                        if (!credential) {
+                          setError('Google n’a pas fourni de justificatif de connexion.');
+                          return;
+                        }
+                        setError(null);
+                        setLoading(true);
+                        try {
+                          await loginWithGoogle(credential);
+                          navigate(redirectTarget, { replace: true });
+                        } catch {
+                          setError('Connexion Google impossible. Vérifiez votre compte et réessayez.');
+                        } finally {
+                          setLoading(false);
+                        }
+                      }}
+                      onError={() => setError('Connexion Google annulée ou indisponible.')}
+                      useOneTap={false}
+                    />
+                  </GoogleOAuthProvider>
+                </div>
+              </div>
+            )}
 
             <p className="mt-6 text-xs text-encre/60 text-center">
               Déjà inscrit ?{' '}

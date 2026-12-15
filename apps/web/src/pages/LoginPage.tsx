@@ -41,8 +41,8 @@ export function LoginPage() {
   }
 
   return (
-    <div className="mx-auto max-w-md px-6 py-16">
-      <div className="rounded-card bg-white border border-encre/10 p-8 shadow-xs">
+    <div className="mx-auto max-w-md px-3 py-6 sm:px-6 sm:py-16">
+      <div className="rounded-card bg-white border border-encre/10 p-4 shadow-xs sm:p-8">
         <h1 className="font-display text-3xl font-bold text-nuit">Se connecter</h1>
         <p className="mt-2 text-xs text-encre/60">
           Connectez-vous avec votre e-mail ou téléphone pour commander, payer et récupérer vos adresses de livraison.

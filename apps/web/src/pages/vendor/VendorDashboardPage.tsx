@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Store,
@@ -20,6 +20,7 @@ import {
   BarChart3,
   Zap,
   Trash2,
+  MapPin,
 } from 'lucide-react';
 import { VendorLayout } from '../../components/vendor/VendorLayout';
 import { PaymentOperatorStrip } from '../../components/PaymentOperatorLogos';
@@ -61,6 +62,10 @@ export function VendorDashboardPage() {
   const [isTransportAgencyDraft, setIsTransportAgencyDraft] = useState(false);
   const [destinationsDraft, setDestinationsDraft] = useState<TransportDestination[]>([]);
   const [savingDestinations, setSavingDestinations] = useState(false);
+  const [cityDraft, setCityDraft] = useState('');
+  const [provinceDraft, setProvinceDraft] = useState('');
+  const [countryDraft, setCountryDraft] = useState('');
+  const [savingLocation, setSavingLocation] = useState(false);
 
   function load(selectedId?: string) {
     setLoading(true);
@@ -112,6 +117,32 @@ export function VendorDashboardPage() {
 
   const primaryStore = stores.find((s) => s.id === activeStoreId) || stores[0];
   const primaryStoreId = primaryStore?.id || activeStoreId;
+
+  useEffect(() => {
+    setCityDraft(primaryStore?.city || '');
+    setProvinceDraft(primaryStore?.province || '');
+    setCountryDraft(primaryStore?.country || '');
+  }, [primaryStore?.id, primaryStore?.city, primaryStore?.province, primaryStore?.country]);
+
+  async function handleSaveLocation(event: FormEvent) {
+    event.preventDefault();
+    if (!primaryStore) return;
+    setSavingLocation(true);
+    setBillingNotice(null);
+    try {
+      const { data } = await api.patch<VendorStore>(`/vendors/stores/${primaryStore.id}`, {
+        city: cityDraft.trim(),
+        province: provinceDraft.trim(),
+        country: countryDraft.trim(),
+      });
+      setStores((current) => current.map((store) => store.id === primaryStore.id ? { ...store, ...data } : store));
+      setBillingNotice('Localisation de la boutique mise à jour. Elle apparaît sur vos produits.');
+    } catch (error: any) {
+      setBillingNotice(error?.response?.data?.message || 'Impossible de mettre à jour la localisation.');
+    } finally {
+      setSavingLocation(false);
+    }
+  }
 
   useEffect(() => {
     if (primaryStore) {
@@ -321,6 +352,24 @@ export function VendorDashboardPage() {
             </Link>
           </div>
         </div>
+
+        {primaryStore && (
+          <form onSubmit={handleSaveLocation} className="rounded-card border border-encre/10 bg-white p-4 shadow-xs sm:p-5">
+            <div className="mb-3 flex items-start gap-2">
+              <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-seve" />
+              <div>
+                <h2 className="font-display text-sm font-bold text-nuit">Localisation de la boutique</h2>
+                <p className="mt-0.5 text-xs leading-relaxed text-encre/60">Cette localisation s’affiche sur vos cartes produit et aide les clients à trouver une boutique proche.</p>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <label className="text-xs font-semibold text-encre/70">Ville<input required maxLength={80} value={cityDraft} onChange={(event) => setCityDraft(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-encre/15 px-3 text-sm font-normal text-encre outline-none focus:border-seve" /></label>
+              <label className="text-xs font-semibold text-encre/70">Province / Région<input required maxLength={80} value={provinceDraft} onChange={(event) => setProvinceDraft(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-encre/15 px-3 text-sm font-normal text-encre outline-none focus:border-seve" /></label>
+              <label className="text-xs font-semibold text-encre/70">Pays<input required maxLength={80} value={countryDraft} onChange={(event) => setCountryDraft(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-encre/15 px-3 text-sm font-normal text-encre outline-none focus:border-seve" /></label>
+            </div>
+            <button type="submit" disabled={savingLocation} className="mt-3 min-h-11 w-full rounded-xl bg-seve px-4 text-sm font-semibold text-white disabled:opacity-50 sm:w-auto">{savingLocation ? 'Enregistrement…' : 'Enregistrer la localisation'}</button>
+          </form>
+        )}
 
         {/* Payout Blocked Warning Banner */}
         {blockedStores.length > 0 && (

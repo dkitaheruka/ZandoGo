@@ -113,15 +113,15 @@ export function LandingPage() {
     <div className="bg-brume text-encre">
       {/* Hero Section — Vert clair & léger */}
       <section className="bg-gradient-to-br from-[#ECF5F0] via-[#F3F8F5] to-[#E1EFE7] text-nuit relative overflow-hidden border-b border-seve/15">
-        <div className="mx-auto max-w-7xl px-6 py-7 lg:py-9">
-          <div className="grid lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.95fr)] gap-6 lg:gap-8 items-center">
-            <div className="min-w-0">
-              <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-white/85 text-nuit text-xs font-mono mb-3.5 border border-seve/20 shadow-xs">
+        <div className="mx-auto max-w-7xl px-3 py-3 sm:px-6 sm:py-6 lg:py-9">
+          <div className="grid items-center gap-3 sm:gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.95fr)] lg:gap-8">
+            <div className="order-1 min-w-0 lg:order-1">
+              <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-seve/20 bg-white/85 px-3 py-1 font-mono text-[10px] text-nuit shadow-xs sm:mb-3.5 sm:px-3.5 sm:text-xs">
                 <Globe className="w-3.5 h-3.5 text-seve" />
                 <span>Siège Goma (Nord-Kivu) · Détail, Gros B2B dans toute la RDC & environs</span>
               </div>
 
-              <h1 className="font-display text-3xl sm:text-5xl font-extrabold leading-[1.06] tracking-tight text-nuit">
+              <h1 className="font-display text-2xl font-extrabold leading-[1.06] tracking-tight text-nuit sm:text-5xl">
                 Achetez et vendez partout en <span className="text-seve">RDC</span> et ses environs sur{' '}
                 <span className="text-[#B47808] underline decoration-safran decoration-4 underline-offset-4">
                   ZandoGo
@@ -129,14 +129,14 @@ export function LandingPage() {
                 .
               </h1>
 
-              <p className="mt-4 text-encre/80 text-sm sm:text-base leading-relaxed max-w-xl">
+              <p className="mt-4 hidden max-w-xl text-sm leading-relaxed text-encre/80 sm:block sm:text-base">
                 Basée à Goma et active dans les 26 provinces de la RDC et les pays voisins. Vente au{' '}
                 <strong>détail dès 1 pièce</strong>, <strong>vendeurs certifiés</strong>,{' '}
                 <strong>négociation du prix & du transport</strong> avec point Google Maps, et règlement direct{' '}
                 <strong>Airtel Money, M-Pesa Vodacom, Orange Money, MTN MoMo & Cartes</strong> sous séquestre.
               </p>
 
-              <div className="mt-5 flex flex-wrap items-center gap-3">
+              <div className="mt-3 flex flex-wrap items-center gap-2 sm:mt-5 sm:gap-3">
                 <Link
                   to="/products"
                   className="rounded-card bg-seve hover:bg-seve/90 text-brume font-display font-bold px-5 py-3 text-xs transition shadow-xs inline-flex items-center gap-2"
@@ -164,7 +164,7 @@ export function LandingPage() {
               </div>
 
               {/* Trust Badges */}
-              <div className="mt-5 pt-4 border-t border-seve/15 grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-4 text-xs text-encre/75">
+              <div className="mt-5 hidden grid-cols-1 gap-2 border-t border-seve/15 pt-4 text-xs text-encre/75 sm:grid sm:grid-cols-3 sm:gap-4">
                 <div className="rounded-card border border-seve/10 bg-white/60 p-3 sm:border-0 sm:bg-transparent sm:p-0">
                   <span className="text-nuit font-display font-semibold text-sm mb-1 flex items-center gap-1.5">
                     <ShieldCheck className="w-4 h-4 text-seve shrink-0" />
@@ -190,7 +190,7 @@ export function LandingPage() {
                 </div>
               </div>
 
-              <div className="mt-3.5 pt-3 border-t border-seve/15 flex flex-wrap items-center gap-3">
+              <div className="mt-3.5 hidden flex-wrap items-center gap-3 border-t border-seve/15 pt-3 sm:flex">
                 <span className="text-[11px] font-mono uppercase tracking-wider text-encre/65">
                   Paiements acceptés :
                 </span>
@@ -202,7 +202,7 @@ export function LandingPage() {
             <div
               onMouseEnter={() => setCarouselPaused(true)}
               onMouseLeave={() => setCarouselPaused(false)}
-              className="w-full min-w-0 lg:max-w-xl lg:justify-self-end bg-white/95 border border-seve/25 rounded-card p-4 sm:p-5 shadow-xl space-y-3 backdrop-blur-sm"
+              className="hidden w-full min-w-0 space-y-3 rounded-card border border-seve/25 bg-white/95 p-4 shadow-xl backdrop-blur-sm lg:order-2 lg:block lg:max-w-xl lg:justify-self-end lg:p-5"
             >
               {/* Carousel Header */}
               <div className="flex items-center justify-between gap-2 pb-3 border-b border-encre/10">
@@ -299,7 +299,7 @@ export function LandingPage() {
                           )}
                         </span>
                         <span className="text-seve shrink-0 font-mono font-medium">
-                          {currentSlide.store?.city || 'Goma (Nord-Kivu)'}
+                          {[currentSlide.store?.city, currentSlide.store?.province, currentSlide.store?.country].filter(Boolean).join(', ') || 'Localisation à confirmer'}
                         </span>
                       </div>
 
@@ -400,75 +400,14 @@ export function LandingPage() {
         </div>
       </section>
 
+      <div className="flex flex-col">
+      {/* Featured products stay near the top so shoppers can start browsing immediately. */}
       {/* 4 Interactive Pillars of ZandoGo */}
-      <section className="mx-auto max-w-7xl px-6 py-6 border-b border-encre/10">
-        <div className="text-xs font-mono uppercase tracking-wider text-seve mb-1 font-semibold">
-          Place de Marché Sans Limites
-        </div>
-        <h2 className="font-display text-xl sm:text-2xl font-bold text-nuit mb-4">
-          Conçu pour tous les commerces, entreprises et acheteurs de la RDC
-        </h2>
-
-        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <Link
-            to="/products?audience=WOMEN"
-            className="p-4 rounded-card bg-white border border-encre/10 shadow-xs hover:border-seve/40 hover:-translate-y-0.5 transition block"
-          >
-            <div className="h-9 w-9 rounded-card bg-seve/10 text-seve flex items-center justify-center mb-2.5">
-              <Package className="w-4 h-4" />
-            </div>
-            <h3 className="font-display font-bold text-nuit text-sm mb-1">Mode Femme/Homme & Électronique</h3>
-            <p className="text-xs text-encre/70 leading-relaxed">
-              Filtrez par segment (Femme, Homme, Électronique), choisissez taille et couleur, et bénéficiez des tarifs dégressifs par quantité.
-            </p>
-          </Link>
-
-          <Link
-            to="/products?type=DIGITAL"
-            className="p-4 rounded-card bg-white border border-encre/10 shadow-xs hover:border-safran/50 hover:-translate-y-0.5 transition block"
-          >
-            <div className="h-9 w-9 rounded-card bg-safran/20 text-nuit flex items-center justify-center mb-2.5">
-              <FileText className="w-4 h-4" />
-            </div>
-            <h3 className="font-display font-bold text-nuit text-sm mb-1">Livres PDF Sans Livraison</h3>
-            <p className="text-xs text-encre/70 leading-relaxed">
-              Aucune adresse ni livreur requis : dès validation de votre paiement Mobile Money ou Carte, recevez directement le lien de téléchargement de votre livre.
-            </p>
-          </Link>
-
-          <Link
-            to="/products?category=cat-6"
-            className="p-4 rounded-card bg-white border border-encre/10 shadow-xs hover:border-safran/50 hover:-translate-y-0.5 transition block"
-          >
-            <div className="h-9 w-9 rounded-card bg-safran/20 text-nuit flex items-center justify-center mb-2.5">
-              <Sparkles className="w-4 h-4" />
-            </div>
-            <h3 className="font-display font-bold text-nuit text-sm mb-1">Services & Transport au km</h3>
-            <p className="text-xs text-encre/70 leading-relaxed">
-              Prestations de transport et course évaluées au kilomètre ($/km) avec estimation d’itinéraire et remise par distance.
-            </p>
-          </Link>
-
-          <Link
-            to="/chat"
-            className="p-4 rounded-card bg-white border border-encre/10 shadow-xs hover:border-seve/40 hover:-translate-y-0.5 transition block"
-          >
-            <div className="h-9 w-9 rounded-card bg-wax/10 text-wax flex items-center justify-center mb-2.5">
-              <Truck className="w-4 h-4" />
-            </div>
-            <h3 className="font-display font-bold text-nuit text-sm mb-1">Livraison Négociable & Maps</h3>
-            <p className="text-xs text-encre/70 leading-relaxed">
-              Partagez votre lien Google Maps au livreur, discutez un prix abordable avant de payer, et suivez les alertes SMS Africa’s Talking.
-            </p>
-          </Link>
-        </div>
-      </section>
-
       {/* Featured Products (4 visible cards, auto-scrolling when > 4 qualifying items exist) */}
       <section
         onMouseEnter={() => setFeaturedPaused(true)}
         onMouseLeave={() => setFeaturedPaused(false)}
-        className="mx-auto max-w-7xl px-6 py-6 border-b border-encre/10"
+        className="order-1 mx-auto max-w-7xl border-b border-encre/10 px-3 py-4 sm:px-6 sm:py-6"
       >
         <div className="flex flex-wrap items-end justify-between gap-4 mb-4">
           <div>
@@ -606,7 +545,7 @@ export function LandingPage() {
                               </span>
                             )}
                           </div>
-                          <span className="shrink-0 text-encre/50">{item.store?.city || 'Goma'}</span>
+                          <span className="shrink-0 text-encre/50">{[item.store?.city, item.store?.province, item.store?.country].filter(Boolean).join(', ') || 'Localisation à confirmer'}</span>
                         </div>
 
                         <h3 className="mt-0.5 font-bold text-encre text-xs line-clamp-2 leading-snug group-hover:text-seve transition-colors">
@@ -685,8 +624,75 @@ export function LandingPage() {
         )}
       </section>
 
+      <section className="order-2 mx-auto hidden max-w-7xl border-b border-encre/10 px-4 py-5 sm:px-6 sm:py-6 lg:block">
+        <div className="text-xs font-mono uppercase tracking-wider text-seve mb-1 font-semibold">
+          Place de Marché Sans Limites
+        </div>
+        <h2 className="font-display text-xl sm:text-2xl font-bold text-nuit mb-4">
+          Conçu pour tous les commerces, entreprises et acheteurs de la RDC
+        </h2>
+
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <Link
+            to="/products?audience=WOMEN"
+            className="p-4 rounded-card bg-white border border-encre/10 shadow-xs hover:border-seve/40 hover:-translate-y-0.5 transition block"
+          >
+            <div className="h-9 w-9 rounded-card bg-seve/10 text-seve flex items-center justify-center mb-2.5">
+              <Package className="w-4 h-4" />
+            </div>
+            <h3 className="font-display font-bold text-nuit text-sm mb-1">Mode Femme/Homme & Électronique</h3>
+            <p className="text-xs text-encre/70 leading-relaxed">
+              Filtrez par segment (Femme, Homme, Électronique), choisissez taille et couleur, et bénéficiez des tarifs dégressifs par quantité.
+            </p>
+          </Link>
+
+          <Link
+            to="/products?type=DIGITAL"
+            className="p-4 rounded-card bg-white border border-encre/10 shadow-xs hover:border-safran/50 hover:-translate-y-0.5 transition block"
+          >
+            <div className="h-9 w-9 rounded-card bg-safran/20 text-nuit flex items-center justify-center mb-2.5">
+              <FileText className="w-4 h-4" />
+            </div>
+            <h3 className="font-display font-bold text-nuit text-sm mb-1">Livres PDF Sans Livraison</h3>
+            <p className="text-xs text-encre/70 leading-relaxed">
+              Aucune adresse ni livreur requis : dès validation de votre paiement Mobile Money ou Carte, recevez directement le lien de téléchargement de votre livre.
+            </p>
+          </Link>
+
+          <Link
+            to="/products?category=cat-6"
+            className="p-4 rounded-card bg-white border border-encre/10 shadow-xs hover:border-safran/50 hover:-translate-y-0.5 transition block"
+          >
+            <div className="h-9 w-9 rounded-card bg-safran/20 text-nuit flex items-center justify-center mb-2.5">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <h3 className="font-display font-bold text-nuit text-sm mb-1">Services & Transport au km</h3>
+            <p className="text-xs text-encre/70 leading-relaxed">
+              Prestations de transport et course évaluées au kilomètre ($/km) avec estimation d’itinéraire et remise par distance.
+            </p>
+          </Link>
+
+          <Link
+            to="/chat"
+            className="p-4 rounded-card bg-white border border-encre/10 shadow-xs hover:border-seve/40 hover:-translate-y-0.5 transition block"
+          >
+            <div className="h-9 w-9 rounded-card bg-wax/10 text-wax flex items-center justify-center mb-2.5">
+              <Truck className="w-4 h-4" />
+            </div>
+            <h3 className="font-display font-bold text-nuit text-sm mb-1">Livraison Négociable & Maps</h3>
+            <p className="text-xs text-encre/70 leading-relaxed">
+              Partagez votre lien Google Maps au livreur, discutez un prix abordable avant de payer et recevez des alertes de suivi par SMS.
+            </p>
+          </Link>
+        </div>
+      </section>
+
+
+
+      </div>
+
       {/* End-to-End Sales to Delivery Process */}
-      <section className="mx-auto max-w-7xl px-6 py-6">
+      <section className="mx-auto hidden max-w-7xl px-6 py-6 lg:block">
         <div className="max-w-2xl mb-4">
           <div className="text-xs font-mono uppercase tracking-wider text-seve mb-1 font-semibold">
             Parcours Transparent de A à Z
@@ -749,7 +755,7 @@ export function LandingPage() {
       </section>
 
       {/* Seller Portal Callout */}
-      <section className="bg-nuit text-brume py-8 border-t border-white/10">
+      <section className="hidden border-t border-white/10 bg-nuit py-8 text-brume lg:block">
         <div className="mx-auto max-w-7xl px-6 grid md:grid-cols-2 gap-6 items-center">
           <div>
             <span className="text-xs font-mono text-safran uppercase tracking-wider font-semibold">
@@ -799,7 +805,7 @@ export function LandingPage() {
             </div>
             <div className="flex justify-between">
               <span className="text-brume/60">Notifications Temps Réel :</span>
-              <span className="text-seve tabular-nums">SMS Africa’s Talking</span>
+              <span className="text-seve tabular-nums">Alertes SMS</span>
             </div>
           </div>
         </div>

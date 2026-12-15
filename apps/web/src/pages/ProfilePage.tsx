@@ -139,7 +139,7 @@ export function ProfilePage() {
   const wishlistedProducts = products.filter((p) => wishlistIds.includes(p.id));
 
   return (
-    <div className="mx-auto max-w-5xl px-6 py-10 space-y-8">
+    <div className="mx-auto max-w-5xl space-y-5 px-3 py-4 sm:space-y-8 sm:px-6 sm:py-8">
       {/* Header Profile Card */}
       <div className="rounded-card bg-nuit text-brume p-6 md:p-8 flex flex-wrap items-center justify-between gap-6 border border-white/10">
         <div className="flex items-center gap-4">

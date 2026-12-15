@@ -13,6 +13,7 @@ import {
   Truck,
   Plus,
   Trash2,
+  MapPin,
 } from 'lucide-react';
 import { VendorLayout } from '../../components/vendor/VendorLayout';
 import {
@@ -35,6 +36,9 @@ export function CreateStorePage() {
   const [storeName, setStoreName] = useState('');
   const [slug, setSlug] = useState('');
   const [description, setDescription] = useState('');
+  const [city, setCity] = useState('');
+  const [province, setProvince] = useState('');
+  const [country, setCountry] = useState('République démocratique du Congo');
   const [enabledServices, setEnabledServices] = useState<StoreServiceModule[]>(['PHYSICAL']);
   const [fulfillmentMode, setFulfillmentMode] = useState<
     'PLATFORM_DELIVERY' | 'SELF_SHIP' | 'DIRECT_DOWNLOAD' | 'SERVICE_APPOINTMENT'
@@ -149,6 +153,9 @@ export function CreateStorePage() {
         storeName,
         slug,
         description,
+        city: city.trim(),
+        province: province.trim(),
+        country: country.trim(),
         storeType: derivedStoreType,
         enabledServices,
         fulfillmentMode,
@@ -202,7 +209,7 @@ export function CreateStorePage() {
 
   return (
     <VendorLayout storeName="Acheter une Boutique">
-      <div className="max-w-2xl space-y-6">
+      <div className="mx-auto max-w-3xl space-y-5 px-3 py-4 sm:px-5 sm:py-6">
         <div>
           <Link
             to="/vendor"
@@ -248,7 +255,7 @@ export function CreateStorePage() {
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="bg-white border border-encre/10 rounded-card p-6 shadow-xs space-y-6">
+        <form onSubmit={handleSubmit} className="bg-white border border-encre/10 rounded-card p-4 sm:p-6 shadow-xs space-y-6">
           {/* Multi-select Paid Service Modules */}
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
@@ -344,6 +351,31 @@ export function CreateStorePage() {
             </div>
           </div>
 
+          <fieldset className="rounded-card border border-seve/20 bg-seve/[0.035] p-4 space-y-3">
+            <legend className="px-1 text-xs font-display font-semibold text-nuit"><span className="inline-flex items-center gap-1.5"><MapPin className="h-3.5 w-3.5 text-seve" />Localisation de la boutique</span></legend>
+            <p className="text-[11px] leading-relaxed text-encre/60">Cette adresse sera affichée avec vos produits pour aider les acheteurs à trouver les vendeurs proches.</p>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="text-xs font-semibold text-encre/75 sm:col-span-2">
+                Ville *
+                <input required maxLength={80} value={city} onChange={(event) => setCity(event.target.value)} placeholder="Ex. Goma, Kinshasa, Bukavu" className="mt-1.5 w-full rounded-xl border border-encre/15 bg-white px-3.5 py-3 text-sm font-normal text-encre outline-none focus:border-seve focus:ring-1 focus:ring-seve" />
+              </label>
+              <label className="text-xs font-semibold text-encre/75">
+                Province / Région *
+                <input required list="zandogo-provinces" maxLength={80} value={province} onChange={(event) => setProvince(event.target.value)} placeholder="Ex. Nord-Kivu" className="mt-1.5 w-full rounded-xl border border-encre/15 bg-white px-3.5 py-3 text-sm font-normal text-encre outline-none focus:border-seve focus:ring-1 focus:ring-seve" />
+                <datalist id="zandogo-provinces">
+                  {['Kinshasa', 'Nord-Kivu', 'Sud-Kivu', 'Ituri', 'Tshopo', 'Haut-Katanga', 'Lualaba', 'Kongo-Central', 'Rwanda'].map((item) => <option key={item} value={item} />)}
+                </datalist>
+              </label>
+              <label className="text-xs font-semibold text-encre/75">
+                Pays *
+                <input required list="zandogo-countries" maxLength={80} value={country} onChange={(event) => setCountry(event.target.value)} placeholder="Ex. République démocratique du Congo" className="mt-1.5 w-full rounded-xl border border-encre/15 bg-white px-3.5 py-3 text-sm font-normal text-encre outline-none focus:border-seve focus:ring-1 focus:ring-seve" />
+                <datalist id="zandogo-countries">
+                  {['République démocratique du Congo', 'Rwanda', 'Ouganda', 'Burundi', 'Kenya', 'Tanzanie'].map((item) => <option key={item} value={item} />)}
+                </datalist>
+              </label>
+            </div>
+          </fieldset>
+
           <div>
             <label className="block text-xs font-display font-semibold uppercase tracking-wider text-encre/70 mb-1.5">
               Présentation & Conditions de vente
@@ -352,7 +384,7 @@ export function CreateStorePage() {
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               rows={3}
-              placeholder="Présentez votre entreprise basée à Goma (Nord-Kivu), vos stocks et vos conditions de livraison en RDC..."
+              placeholder="Présentez votre entreprise, vos stocks et vos conditions de livraison..."
               className="w-full rounded-card border border-encre/20 bg-brume/30 px-4 py-2 text-xs text-encre outline-none focus:border-safran resize-none"
             />
           </div>

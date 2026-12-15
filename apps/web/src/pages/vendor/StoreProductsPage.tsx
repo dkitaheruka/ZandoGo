@@ -19,6 +19,7 @@ import {
   Clock,
 } from 'lucide-react';
 import { VendorLayout } from '../../components/vendor/VendorLayout';
+import { ShareActions } from '../../components/ShareActions';
 import { api, isRealApiMode } from '../../lib/api';
 import {
   acceptAttribute,
@@ -461,13 +462,16 @@ export function StoreProductsPage() {
             </p>
           </div>
 
-          <Link
-            to={`/vendor/${storeId}/products/new`}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-card bg-seve hover:bg-seve/90 text-brume font-display font-bold text-xs transition shadow-xs"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Ajouter une nouvelle offre</span>
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            {store?.status === 'ACTIVE' && <ShareActions compact url={`/products?storeId=${encodeURIComponent(store.id)}`} title={store.storeName} text="Découvrez toutes nos offres sur ZandoGo." />}
+            <Link
+              to={`/vendor/${storeId}/products/new`}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-card bg-seve hover:bg-seve/90 text-brume font-display font-bold text-xs transition shadow-xs"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Ajouter une nouvelle offre</span>
+            </Link>
+          </div>
         </div>
 
         {stockNotice && (
@@ -661,6 +665,9 @@ export function StoreProductsPage() {
                             <Pencil className="w-3 h-3 text-seve" />
                             <span>Éditer photos / vidéo</span>
                           </button>
+                          {(product.status === 'PUBLISHED' || product.status === 'ACTIVE') && (
+                            <ShareActions compact url={`/products/${product.id}`} title={product.title} text={`Découvrez cette offre chez ${store?.storeName || 'notre boutique'} sur ZandoGo.`} />
+                          )}
                           <button
                             type="button"
                             onClick={() => toggleStockHistory(product)}

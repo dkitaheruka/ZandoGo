@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { RoleName } from '@prisma/client';
-import { normalizeAiLanguage, SupportedAiLanguage } from '../../common/commerce-rules';
+import { normalizeAiLanguage } from '../../common/commerce-rules';
 import { haversineDistanceKm } from '../../common/geo/haversine';
 import { isSafeChatAttachmentUrl } from '../../common/security-rules';
 import { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
@@ -225,14 +225,34 @@ export class ChatService {
     const conv = await this.prisma.conversation.findUnique({ where: { id: conversationId } });
     if (!conv) throw new NotFoundException('Conversation introuvable');
 
-    const googleMapsUrl =
-      dto.googleMapsUrl && dto.googleMapsUrl.startsWith('http')
-        ? dto.googleMapsUrl
-        : `https://www.google.com/maps/search/?api=1&query=${dto.lat},${dto.lng}`;
+    let googleMapsUrl = `https://www.google.com/maps/search/?api=1&query=${dto.lat},${dto.lng}`;
+    if (dto.googleMapsUrl) {
+      let sharedUrl: URL;
+      try {
+        sharedUrl = new URL(dto.googleMapsUrl);
+      } catch {
+        throw new BadRequestException('Lien Google Maps invalide');
+      }
+      const allowedHosts = new Set(['google.com', 'www.google.com', 'maps.google.com', 'maps.app.goo.gl', 'goo.gl']);
+      if (sharedUrl.protocol !== 'https:' || !allowedHosts.has(sharedUrl.hostname)) {
+        throw new BadRequestException('Le lien doit provenir de Google Maps en HTTPS');
+      }
+      googleMapsUrl = sharedUrl.href;
+    }
 
-    const distanceKm = Number(
-      haversineDistanceKm(-1.6741, 29.2285, dto.lat, dto.lng).toFixed(1),
-    );
+    let distanceKm: number | null = null;
+    if (conv.type === 'CUSTOMER_DELIVERY' && conv.orderId) {
+      const pickup = await this.prisma.delivery.findFirst({
+        where: { subOrder: { orderId: conv.orderId } },
+        select: { pickupLat: true, pickupLng: true },
+        orderBy: { createdAt: 'asc' },
+      });
+      if (pickup) {
+        distanceKm = Number(
+          haversineDistanceKm(pickup.pickupLat, pickup.pickupLng, dto.lat, dto.lng).toFixed(1),
+        );
+      }
+    }
 
     const location = {
       lat: dto.lat,
@@ -252,7 +272,7 @@ export class ChatService {
         data: {
           conversationId,
           senderId: user.id,
-          content: `Position Google Maps partagée : ${location.label} (${distanceKm} km) — ${googleMapsUrl}`,
+          content: `Position Google Maps partagée : ${location.label}${distanceKm !== null ? ` (${distanceKm} km du point de retrait)` : ''} — ${googleMapsUrl}`,
           sourceLanguage: 'fr',
           metadata: { kind: 'LOCATION', ...location, distanceKm },
         },
@@ -263,7 +283,7 @@ export class ChatService {
       }),
     ]);
 
-    if (conv.orderId) {
+    if (conv.type === 'CUSTOMER_DELIVERY' && conv.orderId && distanceKm !== null) {
       await this.prisma.delivery.updateMany({
         where: { subOrder: { orderId: conv.orderId } },
         data: {
@@ -458,18 +478,19 @@ export class ChatService {
     });
 
     const senderRecord = participantUsers.find((u) => u.id === user.id);
-    let sourceLang: SupportedAiLanguage = normalizeAiLanguage(
-      options?.senderLanguage || senderRecord?.preferredLanguage,
-    );
-
-    const recipientTargets = new Set<SupportedAiLanguage>();
+    const normalizeTarget = (value?: string | null) => {
+      const target = String(value || '').trim().slice(0, 80);
+      return /^[\p{L}\p{M}\s().-]+$/u.test(target) && target.toLowerCase() !== 'auto' ? target : 'fr';
+    };
+    let sourceLang = normalizeTarget(options?.senderLanguage || senderRecord?.preferredLanguage);
+    const recipientTargets = new Set<string>();
     for (const u of participantUsers) {
       if (u.id !== user.id) {
-        recipientTargets.add(normalizeAiLanguage(u.preferredLanguage));
+        recipientTargets.add(normalizeTarget(u.preferredLanguage));
       }
     }
-    if (options?.targetLanguage && options.targetLanguage !== 'auto') {
-      recipientTargets.add(normalizeAiLanguage(options.targetLanguage));
+    if (options?.targetLanguage && options.targetLanguage.toLowerCase() !== 'auto') {
+      recipientTargets.add(normalizeTarget(options.targetLanguage));
     }
     // Always ensure French is available when a client writes in Lingala/Kiswahili/English
     if (sourceLang !== 'fr') {
@@ -477,8 +498,6 @@ export class ChatService {
     }
 
     const translations: Record<string, string> = {};
-    let translationEngine: string | undefined;
-    let translationModel: string | undefined;
 
     if (options?.autoTranslate !== false && normalizedContent) {
       for (const targetLang of recipientTargets) {
@@ -487,7 +506,7 @@ export class ChatService {
           const translated = await Promise.race([
             this.assistant.translateChatMessage({
               text: normalizedContent,
-              sourceLanguage: options?.senderLanguage ? sourceLang : 'auto',
+              sourceLanguage: options?.senderLanguage && options.senderLanguage !== 'auto' ? sourceLang : 'auto',
               targetLanguage: targetLang,
               preferredModel: options?.preferredModel,
             }),
@@ -497,8 +516,6 @@ export class ChatService {
             sourceLang = translated.detectedLanguage;
             if (translated.detectedLanguage !== targetLang) {
               translations[targetLang] = translated.translatedText;
-              translationEngine = translated.engine;
-              translationModel = translated.model || undefined;
             }
           }
         } catch {
@@ -522,8 +539,6 @@ export class ChatService {
 
     return {
       ...hydrated,
-      translationEngine,
-      translationModel,
     };
   }
 
@@ -539,7 +554,9 @@ export class ChatService {
     }
     await this.assertParticipant(user.id, message.conversationId);
 
-    const targetLanguage = normalizeAiLanguage(targetLanguageRaw);
+    const targetLanguage = /^[\p{L}\p{M}\s().-]+$/u.test(targetLanguageRaw.trim())
+      ? targetLanguageRaw.trim().slice(0, 80)
+      : 'fr';
     const existingTranslations =
       (message.translations && typeof message.translations === 'object'
         ? (message.translations as Record<string, string>)
@@ -578,8 +595,6 @@ export class ChatService {
       ...updated,
       translatedText: result.translatedText,
       targetLanguage,
-      translationEngine: result.engine,
-      translationModel: result.model,
       cached: false,
     };
   }

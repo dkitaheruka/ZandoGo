@@ -258,7 +258,7 @@ export function OrderTrackingPage() {
 
   if (error) {
     return (
-      <div className="mx-auto max-w-2xl px-6 py-20 text-center space-y-4">
+      <div className="mx-auto max-w-2xl space-y-4 px-3 py-8 text-center sm:px-6 sm:py-20">
         <p className="text-encre/70 text-sm">{error}</p>
         <Link to="/orders" className="inline-flex items-center gap-1.5 text-xs font-semibold text-seve hover:underline">
           <ArrowLeft className="w-4 h-4" />
@@ -268,7 +268,7 @@ export function OrderTrackingPage() {
     );
   }
   if (!delivery) {
-    return <div className="mx-auto max-w-3xl px-6 py-20 text-encre/50 font-mono text-xs">Chargement du suivi GPS…</div>;
+    return <div className="mx-auto max-w-3xl px-3 py-8 text-encre/50 font-mono text-xs sm:px-6 sm:py-20">Chargement du suivi GPS…</div>;
   }
 
   const currentStepIdx = Math.max(
@@ -292,7 +292,7 @@ export function OrderTrackingPage() {
   const etaMinutes = Math.max(1, Math.round((1 - t) * 24));
 
   return (
-    <div className="mx-auto max-w-5xl px-6 py-10 space-y-6">
+    <div className="mx-auto max-w-5xl space-y-4 px-3 py-4 sm:space-y-6 sm:px-6 sm:py-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <Link to="/orders" className="inline-flex items-center gap-1.5 text-xs font-semibold text-encre/60 hover:text-nuit mb-2">

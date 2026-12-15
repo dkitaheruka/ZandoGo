@@ -61,7 +61,7 @@ export function ForgotPasswordPage() {
   }
 
   return (
-    <div className="mx-auto max-w-md px-6 py-14">
+    <div className="mx-auto max-w-md px-3 py-6 sm:px-6 sm:py-12">
       <div className="rounded-card bg-white border border-encre/10 p-8 shadow-xs space-y-5">
         <Link to="/login" className="inline-flex items-center gap-1.5 text-xs font-semibold text-encre/60 hover:text-seve">
           <ArrowLeft className="w-3.5 h-3.5" />

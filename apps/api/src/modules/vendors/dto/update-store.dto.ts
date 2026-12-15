@@ -20,6 +20,16 @@ export class UpdateStoreDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(80)
+  province?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  country?: string;
+
+  @IsOptional()
+  @IsString()
   @MaxLength(2048)
   logoUrl?: string;
 

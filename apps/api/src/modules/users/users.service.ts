@@ -1,6 +1,5 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { RoleName } from '@prisma/client';
-import { normalizeAiLanguage } from '../../common/commerce-rules';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { CreateAddressDto } from './dto/create-address.dto';
@@ -10,7 +9,10 @@ export class UsersService {
   constructor(private readonly prisma: PrismaService) {}
 
   async updatePreferredLanguage(userId: string, preferredLanguage?: string) {
-    const normalized = normalizeAiLanguage(preferredLanguage);
+    const candidate = String(preferredLanguage || '').trim().slice(0, 80);
+    const normalized = /^[\p{L}\p{M}\s().-]+$/u.test(candidate) && candidate.toLowerCase() !== 'auto'
+      ? candidate
+      : 'fr';
     const updated = await this.prisma.user.update({
       where: { id: userId },
       data: { preferredLanguage: normalized },

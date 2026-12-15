@@ -354,7 +354,7 @@ export function OrdersListPage() {
   const paidCount = orders.filter((o) => o.status !== 'PENDING_PAYMENT' && o.isPaid !== false && o.status !== 'COMPLETED').length;
 
   return (
-    <div className="mx-auto max-w-5xl px-6 py-10">
+    <div className="mx-auto max-w-5xl px-3 py-4 sm:px-6 sm:py-8">
       {/* Page Title */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-encre/10 pb-6">
         <div>
@@ -688,7 +688,7 @@ export function OrdersListPage() {
                 {(order.paymentRef || order.paymentOperator) && (
                   <div className="text-[11px] font-mono text-encre/60 flex flex-wrap items-center gap-3 pb-2">
                     <PaymentOperatorBadge operator={order.paymentOperator} refCode={order.paymentRef} />
-                    <span>Notifications SMS via Africa’s Talking</span>
+                    <span>Notifications SMS ZandoGo</span>
                   </div>
                 )}
 

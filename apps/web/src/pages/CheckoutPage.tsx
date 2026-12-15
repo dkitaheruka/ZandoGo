@@ -75,7 +75,7 @@ export function CheckoutPage() {
   const [selectedDeliveryId, setSelectedDeliveryId] = useState<string>('del-opt-express');
   const [vendorMayChooseAgent, setVendorMayChooseAgent] = useState(false);
 
-  // Post-payment metadata (Opérateur Mobile Money / Carte, USSD, SMS Africa's Talking, Instant Digital Downloads)
+  // Post-payment metadata (opérateur Mobile Money / Carte, USSD, notifications SMS et téléchargements numériques)
   const [paymentRef, setPaymentRef] = useState<string | null>(null);
   const [paidOperator, setPaidOperator] = useState<string | null>(null);
   const [ussdCode, setUssdCode] = useState<string | null>(null);
@@ -453,7 +453,7 @@ export function CheckoutPage() {
 
   if (step === 'done') {
     return (
-      <div className="mx-auto max-w-xl px-6 py-16 text-center">
+      <div className="mx-auto max-w-xl px-3 py-8 text-center sm:px-6 sm:py-16">
         <div className="w-16 h-16 mx-auto bg-seve/10 text-seve rounded-card flex items-center justify-center mb-4">
           <CheckCircle2 className="w-8 h-8" />
         </div>
@@ -479,7 +479,7 @@ export function CheckoutPage() {
               </span>
             </div>
             <p className="text-[11px] text-encre/75">
-              Le système a généré et transmis votre lien direct (aussi envoyé par notification et SMS Africa’s Talking).
+              Le système a généré et transmis votre lien direct (également envoyé par notification et SMS).
             </p>
             {digitalDownloads.map((dl) => {
               const absoluteLink = `${window.location.origin}${dl.downloadUrl}`;
@@ -559,7 +559,7 @@ export function CheckoutPage() {
             )}
           </p>
           <p>
-            <strong className="text-nuit font-semibold">Notification SMS (Africa’s Talking) :</strong>{' '}
+            <strong className="text-nuit font-semibold">Notification SMS :</strong>{' '}
             <span className="text-seve font-medium">
               SMS envoyé au {smsRecipient || phoneNumber} ✓
             </span>
@@ -635,7 +635,7 @@ export function CheckoutPage() {
   }
 
   return (
-    <div className="mx-auto max-w-xl px-6 py-12">
+    <div className="mx-auto max-w-xl px-3 py-5 sm:px-6 sm:py-10">
       <div className="border-b border-encre/10 pb-4">
         <p className="text-xs font-semibold tracking-wider uppercase text-seve">
           Airtel Money · M-Pesa · Orange Money · MTN MoMo · Cartes & SMS
@@ -901,7 +901,7 @@ export function CheckoutPage() {
             <div className="flex items-center gap-2 text-[11px] text-seve font-medium bg-seve/10 p-2.5 rounded-card border border-seve/25">
               <ShieldCheck className="w-4 h-4 text-seve shrink-0" />
               <span>
-                Paiement Mobile Money / Carte sous Séquestre ZandoGo · Notifications SMS Africa’s Talking incluses.
+                Paiement Mobile Money / Carte sous Séquestre ZandoGo · Notifications SMS incluses.
               </span>
             </div>
           </div>
@@ -1088,7 +1088,7 @@ export function CheckoutPage() {
 
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-encre/70 mb-1.5">
-              Numéro Mobile (+243 / +250) pour validation & SMS Africa’s Talking
+              Numéro Mobile (+243 / +250) pour validation et notifications SMS
             </label>
             <input
               type="tel"

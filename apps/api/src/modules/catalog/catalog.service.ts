@@ -13,6 +13,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../common/audit/audit.service';
 import { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { UploadsService } from '../uploads/uploads.service';
+import { NotificationsGateway } from '../realtime/notifications.gateway';
 import { CreateCategoryDto } from './dto/create-category.dto';
 import { SetCommissionRuleDto } from './dto/set-commission-rule.dto';
 import { CreateProductDto } from './dto/create-product.dto';
@@ -25,6 +26,7 @@ export class CatalogService {
     private readonly audit: AuditService,
     private readonly uploads: UploadsService,
     private readonly config: ConfigService,
+    private readonly notifications: NotificationsGateway,
   ) {}
 
   // -------------------------------------------------------------------
@@ -363,7 +365,72 @@ export class CatalogService {
       afterState: { basePriceUsd: updated.basePriceUsd, status: updated.status },
     });
 
+    if (Number(updated.basePriceUsd) < Number(product.basePriceUsd)) {
+      const eligibleAlerts = await this.prisma.productPriceAlert.findMany({
+        where: {
+          productId,
+          isActive: true,
+          targetPriceUsd: { gte: updated.basePriceUsd },
+        },
+        select: { id: true, userId: true, targetPriceUsd: true },
+      });
+      const notifiedIds: string[] = [];
+      for (const alert of eligibleAlerts) {
+        try {
+          await this.notifications.notifyUser({
+            userId: alert.userId,
+            type: 'PRICE_DROP',
+            title: 'Le prix d’un produit suivi a baissé',
+            body: `${updated.title} est maintenant à $${Number(updated.basePriceUsd).toFixed(2)} (votre seuil : $${Number(alert.targetPriceUsd).toFixed(2)}).`,
+            data: {
+              productId,
+              targetPriceUsd: Number(alert.targetPriceUsd),
+              currentPriceUsd: Number(updated.basePriceUsd),
+            },
+          });
+          notifiedIds.push(alert.id);
+        } catch {
+          // A notification failure must not roll back a valid seller price update.
+        }
+      }
+      if (notifiedIds.length) {
+        await this.prisma.productPriceAlert.updateMany({
+          where: { id: { in: notifiedIds }, isActive: true },
+          data: { isActive: false, notifiedAt: new Date() },
+        });
+      }
+    }
+
     return updated;
+  }
+
+  async getPriceAlert(user: AuthenticatedUser, productId: string) {
+    return this.prisma.productPriceAlert.findUnique({
+      where: { userId_productId: { userId: user.id, productId } },
+      select: { id: true, targetPriceUsd: true, isActive: true, notifiedAt: true },
+    });
+  }
+
+  async setPriceAlert(user: AuthenticatedUser, productId: string, targetPriceUsd: number) {
+    const product = await this.prisma.product.findFirst({
+      where: { id: productId, status: ProductStatus.ACTIVE },
+      select: { id: true, basePriceUsd: true },
+    });
+    if (!product) throw new NotFoundException('Produit introuvable');
+    if (targetPriceUsd >= Number(product.basePriceUsd)) {
+      throw new BadRequestException('Choisissez un seuil inférieur au prix actuel.');
+    }
+    return this.prisma.productPriceAlert.upsert({
+      where: { userId_productId: { userId: user.id, productId } },
+      create: { userId: user.id, productId, targetPriceUsd },
+      update: { targetPriceUsd, isActive: true, notifiedAt: null },
+      select: { id: true, targetPriceUsd: true, isActive: true, notifiedAt: true },
+    });
+  }
+
+  async deletePriceAlert(user: AuthenticatedUser, productId: string) {
+    await this.prisma.productPriceAlert.deleteMany({ where: { userId: user.id, productId } });
+    return { success: true };
   }
 
   // -------------------------------------------------------------------
@@ -450,6 +517,8 @@ export class CatalogService {
             storeName: true,
             slug: true,
             city: true,
+            province: true,
+            country: true,
             isCertified: true,
             certifiedUntil: true,
             hasMonthlyAd: true,
@@ -496,6 +565,8 @@ export class CatalogService {
             storeName: true,
             slug: true,
             city: true,
+            province: true,
+            country: true,
             isCertified: true,
             certifiedUntil: true,
             hasMonthlyAd: true,
@@ -536,6 +607,8 @@ export class CatalogService {
             slug: true,
             ownerId: true,
             city: true,
+            province: true,
+            country: true,
             isCertified: true,
             certifiedUntil: true,
             hasMonthlyAd: true,

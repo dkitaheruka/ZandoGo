@@ -92,6 +92,11 @@ export class VendorsController {
     return this.vendors.getMyStores(user);
   }
 
+  @Get('public')
+  listPublic() {
+    return this.vendors.listPublicStores();
+  }
+
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleName.ADMIN, RoleName.SUPER_ADMIN)
   @Get('admin/all')

@@ -40,6 +40,8 @@ import { VendorAdsPage } from './pages/vendor/VendorAdsPage';
 import { AdminPayoutsPage } from './pages/admin/AdminPayoutsPage';
 import { AdminSmsPage } from './pages/admin/AdminSmsPage';
 import { AdminPresencePage } from './pages/admin/AdminPresencePage';
+import { SupportContactSettingsPage } from './pages/admin/SupportContactSettingsPage';
+import { StoresPage } from './pages/StoresPage';
 
 function ScrollToTop() {
   const { pathname, search } = useLocation();
@@ -70,6 +72,7 @@ export default function App() {
         <Route path="/escrow-policy" element={<LegalPages section="escrow" />} />
         <Route path="/support" element={<LegalPages section="support" />} />
         <Route path="/products" element={<ProductListPage />} />
+        <Route path="/stores" element={<StoresPage />} />
         <Route path="/products/:id" element={<ProductDetailPage />} />
         <Route path="/cart" element={<RequireAuth><CartPage /></RequireAuth>} />
         <Route path="/checkout" element={<RequireAuth><CheckoutPage /></RequireAuth>} />
@@ -173,6 +176,14 @@ export default function App() {
           element={
             <RequireAuth requireRole={['ADMIN', 'SUPER_ADMIN']}>
               <PricingSettingsPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/admin/support"
+          element={
+            <RequireAuth requireRole={['ADMIN', 'SUPER_ADMIN']}>
+              <SupportContactSettingsPage />
             </RequireAuth>
           }
         />

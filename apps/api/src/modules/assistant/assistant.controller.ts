@@ -14,6 +14,7 @@ import {
   SmartSearchDto,
   SuggestReplyDto,
   TranslateChatMessageDto,
+  TranslateInterfaceDto,
   UpdateAiSettingsDto,
 } from './dto/assistant.dto';
 
@@ -23,7 +24,7 @@ export class AssistantController {
 
   @Get('status')
   getStatus(@Query('preferredModel') preferredModel?: string) {
-    return this.assistant.getStatus(preferredModel);
+    return this.assistant.getStatus(preferredModel).then(({ available }) => ({ available }));
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -91,6 +92,12 @@ export class AssistantController {
   @Post('suggest-reply')
   suggestReply(@Body() dto: SuggestReplyDto) {
     return this.assistant.suggestReply(dto);
+  }
+
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Post('translate-interface')
+  translateInterface(@Body() dto: TranslateInterfaceDto) {
+    return this.assistant.translateInterface(dto);
   }
 
   @Throttle({ default: { limit: 40, ttl: 60_000 } })

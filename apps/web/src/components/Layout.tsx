@@ -21,6 +21,7 @@ import {
   Home,
   LayoutGrid,
   CircleUserRound,
+  LifeBuoy,
 } from 'lucide-react';
 import { useAuth } from '../lib/auth-context';
 import { useStore } from '../lib/store-context';
@@ -29,6 +30,8 @@ import { CartDrawer } from './CartDrawer';
 import { CompareDrawer } from './CompareDrawer';
 import { PaymentOperatorStrip } from './PaymentOperatorLogos';
 import { PWAInstallButton } from './PWAInstallButton';
+import { translateInterface } from '../lib/interface-translation';
+import { LANGUAGE_SUGGESTIONS } from '../lib/language-suggestions';
 
 export function Layout({ children }: { children: ReactNode }) {
   const location = useLocation();
@@ -47,8 +50,41 @@ export function Layout({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const [searchQuery, setSearchQuery] = useState('');
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [interfaceLanguage, setInterfaceLanguage] = useState(() => {
+    try { return localStorage.getItem('zandogo_interface_language') || 'français'; } catch { return 'français'; }
+  });
+  const [interfaceLanguageDraft, setInterfaceLanguageDraft] = useState(interfaceLanguage);
+  const [translationUnavailable, setTranslationUnavailable] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const accountMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setTranslationUnavailable(false);
+    return translateInterface(interfaceLanguage, () => setTranslationUnavailable(true));
+  }, [interfaceLanguage, location.pathname]);
+
+  useEffect(() => {
+    const normalizedLanguage = interfaceLanguage.trim().toLowerCase();
+    const languageTags: Record<string, string> = {
+      français: 'fr', francais: 'fr', french: 'fr', english: 'en', anglais: 'en', kiswahili: 'sw', swahili: 'sw',
+      lingala: 'ln', kinyarwanda: 'rw', kirundi: 'rn', spanish: 'es', español: 'es', espanol: 'es', portuguese: 'pt',
+      português: 'pt', portugues: 'pt', german: 'de', deutsch: 'de', italian: 'it', italiano: 'it', arabic: 'ar',
+      'العربية': 'ar', chinese: 'zh', '中文': 'zh', hindi: 'hi', 'हिन्दी': 'hi', japanese: 'ja', '日本語': 'ja',
+      korean: 'ko', '한국어': 'ko', russian: 'ru', 'русский': 'ru', urdu: 'ur', 'اردو': 'ur', persian: 'fa',
+      'فارسی': 'fa', hebrew: 'he', 'עברית': 'he', dutch: 'nl', nederlands: 'nl', turkish: 'tr', türkçe: 'tr',
+    };
+    const rtl = /^(arabic|العربية|فارسی|persian|urdu|اردو|hebrew|עברית|pashto|پښتو|dari|kurdish)/i.test(normalizedLanguage);
+    document.documentElement.dir = rtl ? 'rtl' : 'ltr';
+    document.documentElement.lang = languageTags[normalizedLanguage] || (/^[a-z]{2,3}(-[a-z0-9]+)*$/i.test(normalizedLanguage) ? normalizedLanguage : 'und');
+  }, [interfaceLanguage]);
+
+  function changeInterfaceLanguage(value: string) {
+    const next = value.trim().slice(0, 80) || 'français';
+    setTranslationUnavailable(false);
+    setInterfaceLanguage(next);
+    setInterfaceLanguageDraft(next);
+    try { localStorage.setItem('zandogo_interface_language', next); } catch { /* Browser storage may be unavailable. */ }
+  }
 
   const isConsoleRoute = location.pathname.startsWith('/admin') || location.pathname.startsWith('/vendor');
 
@@ -126,6 +162,22 @@ export function Layout({ children }: { children: ReactNode }) {
             <span className="hidden sm:inline font-mono text-safran tabular-nums">
               1 USD = {exchangeRate.toLocaleString('fr-FR')} CDF
             </span>
+
+            <label className="hidden md:flex items-center gap-1.5 text-brume/75" title="Langue de toute la plateforme">
+              <Globe className="h-3.5 w-3.5 text-seve" />
+              <input
+                list="zandogo-interface-languages"
+                value={interfaceLanguageDraft}
+                onChange={(event) => setInterfaceLanguageDraft(event.target.value)}
+                onBlur={() => changeInterfaceLanguage(interfaceLanguageDraft)}
+                onKeyDown={(event) => { if (event.key === 'Enter') changeInterfaceLanguage(interfaceLanguageDraft); }}
+                aria-label="Langue de l’interface"
+                className="w-28 bg-transparent text-[10px] text-brume outline-none placeholder:text-brume/50"
+              />
+              <datalist id="zandogo-interface-languages">
+                {LANGUAGE_SUGGESTIONS.map((language) => <option key={language} value={language} />)}
+              </datalist>
+            </label>
 
             {/* Live Currency Toggle */}
             <div className="inline-flex items-center rounded-md bg-white/10 p-0.5 border border-white/15">
@@ -386,47 +438,99 @@ export function Layout({ children }: { children: ReactNode }) {
           </div>
         </div>
 
+        <form
+          onSubmit={handleSearchSubmit}
+          role="search"
+          className="sm:hidden mx-3 mb-3 flex items-center overflow-hidden rounded-xl border border-encre/15 bg-brume shadow-xs focus-within:border-seve focus-within:ring-1 focus-within:ring-seve"
+        >
+          <Search className="ml-3 h-4 w-4 shrink-0 text-seve" aria-hidden="true" />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Rechercher un produit ou une boutique"
+            aria-label="Rechercher un produit ou une boutique"
+            className="min-w-0 flex-1 bg-transparent px-2.5 py-3 text-sm text-encre placeholder:text-encre/45 outline-none"
+          />
+          <button
+            type="submit"
+            className="mr-1.5 inline-flex min-h-10 items-center justify-center rounded-lg bg-seve px-3 text-xs font-semibold text-white transition hover:bg-seve/90"
+          >
+            Chercher
+          </button>
+        </form>
+
+        <nav aria-label="Explorer ZandoGo" className="border-t border-encre/5 bg-white/85 lg:hidden">
+          <div className="mx-auto flex h-10 max-w-7xl items-center gap-2 overflow-x-auto px-3 text-[11px] [scrollbar-width:none]">
+            <Link to="/products" className="shrink-0 rounded-full bg-seve px-3 py-1.5 font-semibold text-white">Catalogue</Link>
+            <Link to="/stores" className="inline-flex shrink-0 items-center gap-1 rounded-full bg-brume px-3 py-1.5 font-semibold text-nuit"><Store className="h-3.5 w-3.5 text-seve" />Boutiques</Link>
+            <Link to="/stores?agencies=1" className="inline-flex shrink-0 items-center gap-1 rounded-full bg-brume px-3 py-1.5 font-semibold text-nuit"><Truck className="h-3.5 w-3.5 text-seve" />Agences</Link>
+            <Link to="/products?type=DIGITAL" className="shrink-0 rounded-full bg-brume px-3 py-1.5 font-semibold text-nuit">Livres & PDF</Link>
+            <Link to="/products?type=SERVICE" className="shrink-0 rounded-full bg-brume px-3 py-1.5 font-semibold text-nuit">Services</Link>
+            <Link to="/vendor/new" className="shrink-0 rounded-full bg-brume px-3 py-1.5 font-semibold text-nuit">Vendre</Link>
+            <Link to="/support" className="shrink-0 rounded-full bg-brume px-3 py-1.5 font-semibold text-nuit">Aide</Link>
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new Event('zandogo:open-assistant'))}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-nuit px-3 py-1.5 font-semibold text-safran"
+            >
+              <Sparkles className="h-3.5 w-3.5" /> Assistant
+            </button>
+            <label className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-full border border-encre/10 bg-white px-3 py-1.5 font-semibold text-nuit" title="Traduire l’interface">
+              <Globe className="h-3.5 w-3.5 text-seve" aria-hidden="true" />
+              <input
+                list="zandogo-interface-languages"
+                value={interfaceLanguageDraft}
+                onChange={(event) => setInterfaceLanguageDraft(event.target.value)}
+                onBlur={() => changeInterfaceLanguage(interfaceLanguageDraft)}
+                onKeyDown={(event) => { if (event.key === 'Enter') changeInterfaceLanguage(interfaceLanguageDraft); }}
+                aria-label="Langue de toute la plateforme"
+                className="w-24 bg-transparent outline-none"
+              />
+            </label>
+          </div>
+        </nav>
+
         {/* Secondary Category Navigation Strip */}
         <div className="hidden lg:block border-t border-encre/5 bg-white/70">
-          <div className="mx-auto max-w-7xl px-6 h-10 flex items-center gap-5 text-xs font-medium text-encre/70 overflow-x-auto">
+          <div className="mx-auto max-w-7xl px-6 h-10 flex items-center gap-5 text-xs font-medium text-encre/70">
             <Link to="/products" className="font-semibold text-nuit hover:text-seve whitespace-nowrap flex items-center gap-1.5">
               <Layers className="w-3.5 h-3.5 text-seve" />
               <span>Tout voir</span>
             </Link>
-            <Link to="/products?audience=WOMEN" className="hover:text-seve whitespace-nowrap">
-              Habits Femme
+            <Link to="/stores" className="hover:text-seve whitespace-nowrap flex items-center gap-1.5">
+              <Store className="h-3.5 w-3.5 text-seve" /> Boutiques
             </Link>
-            <Link to="/products?audience=MEN" className="hover:text-seve whitespace-nowrap">
-              Habits Homme
+            <Link to="/stores?agencies=1" className="hover:text-seve whitespace-nowrap flex items-center gap-1.5">
+              <Truck className="h-3.5 w-3.5 text-seve" /> Agences de transport
             </Link>
-            <Link to="/products?category=cat-1" className="hover:text-seve whitespace-nowrap">
-              Électronique
-            </Link>
-            <Link to="/products?type=DIGITAL" className="hover:text-seve whitespace-nowrap flex items-center gap-1.5">
-              <FileText className="w-3.5 h-3.5 text-encre/60" />
-              <span>Livres PDF (0$ livr.)</span>
-            </Link>
-            <Link to="/products?category=cat-6" className="hover:text-seve whitespace-nowrap flex items-center gap-1.5">
-              <Truck className="w-3.5 h-3.5 text-safran" />
-              <span>Transport (au km)</span>
-            </Link>
-            <Link to="/products?type=SERVICE" className="hover:text-seve whitespace-nowrap flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-seve" />
-              <span>Services</span>
-            </Link>
+            <div className="group relative h-full">
+              <button type="button" aria-haspopup="true" className="inline-flex h-full items-center gap-1 whitespace-nowrap hover:text-seve focus:text-seve">
+                Explorer <ChevronDown className="h-3.5 w-3.5 transition-transform group-hover:rotate-180 group-focus-within:rotate-180" />
+              </button>
+              <div className="invisible absolute left-0 top-full z-50 w-64 translate-y-1 rounded-xl border border-encre/10 bg-white p-2 opacity-0 shadow-xl transition-all group-hover:visible group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:visible group-focus-within:translate-y-0 group-focus-within:opacity-100">
+                <Link to="/products?audience=WOMEN" className="block rounded-lg px-3 py-2.5 hover:bg-brume hover:text-seve">Mode & habits femme</Link>
+                <Link to="/products?audience=MEN" className="block rounded-lg px-3 py-2.5 hover:bg-brume hover:text-seve">Mode & habits homme</Link>
+                <Link to="/products?category=cat-1" className="block rounded-lg px-3 py-2.5 hover:bg-brume hover:text-seve">Électronique</Link>
+                <Link to="/products?type=DIGITAL" className="flex items-center gap-2 rounded-lg px-3 py-2.5 hover:bg-brume hover:text-seve"><FileText className="h-3.5 w-3.5" />Livres PDF</Link>
+                <Link to="/products?category=cat-6" className="flex items-center gap-2 rounded-lg px-3 py-2.5 hover:bg-brume hover:text-seve"><Truck className="h-3.5 w-3.5" />Transport au km</Link>
+                <Link to="/products?type=SERVICE" className="flex items-center gap-2 rounded-lg px-3 py-2.5 hover:bg-brume hover:text-seve"><Sparkles className="h-3.5 w-3.5" />Services</Link>
+              </div>
+            </div>
+            <Link to="/support" className="inline-flex items-center gap-1.5 whitespace-nowrap hover:text-seve"><LifeBuoy className="h-3.5 w-3.5 text-seve" /> Aide & contact</Link>
             <Link to="/chat" className="text-seve font-semibold hover:underline whitespace-nowrap ml-auto">
-              Négocier livraison & Localisation Maps &rarr;
+              Négocier prix & livraison &rarr;
             </Link>
           </div>
         </div>
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 pb-20 lg:pb-0">{children}</main>
+      <main className="flex-1 pb-[calc(5rem+env(safe-area-inset-bottom))] lg:pb-0">{children}</main>
 
       <nav
         aria-label="Navigation principale mobile"
-        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-encre/10 bg-white/95 px-1 pt-1 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_18px_rgba(12,28,34,0.08)] backdrop-blur-md lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-encre/10 bg-white/95 px-1 pt-1 pb-[calc(env(safe-area-inset-bottom)+0.25rem)] shadow-[0_-4px_18px_rgba(12,28,34,0.08)] backdrop-blur-md lg:hidden"
       >
         <Link
           to="/"
@@ -486,6 +590,12 @@ export function Layout({ children }: { children: ReactNode }) {
           <span>{accountLabel}</span>
         </Link>
       </nav>
+
+      {translationUnavailable && (
+        <div role="status" className="fixed bottom-[calc(7.9rem+env(safe-area-inset-bottom))] left-2 z-40 max-w-[14rem] rounded-lg bg-nuit px-3 py-2 text-[11px] text-white shadow-lg sm:bottom-4 sm:left-4">
+          Traduction indisponible pour le moment. L’interface reste en français.
+        </div>
+      )}
 
       {/* Slide-over Drawers */}
       <CartDrawer />
@@ -560,7 +670,7 @@ export function Layout({ children }: { children: ReactNode }) {
             <p className="text-brume/65 mb-2">
               Réglez directement via <strong>Airtel Money</strong>, <strong>M-Pesa Vodacom</strong>,{' '}
               <strong>Orange Money</strong>, <strong>MTN MoMo</strong> ou <strong>Cartes Visa / Mastercard</strong>.
-              Alertes SMS temps réel via <strong>Africa’s Talking</strong>.
+              Alertes SMS en temps réel par ZandoGo.
             </p>
             <span className="font-mono text-brume/40 block text-[10px]">
               © {new Date().getFullYear()} ZandoGo · Basé à Goma, actif dans toute la RDC & ses environs.

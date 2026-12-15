@@ -5,40 +5,25 @@ import {
   X,
   Send,
   RefreshCw,
-  Cpu,
-  Cloud,
-  AlertTriangle,
   Bot,
   Trash2,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import {
-  AI_LANGUAGES,
   type AiLanguage,
   getPreferredAiLanguage,
-  getPreferredAiModel,
   setPreferredAiLanguage,
-  setPreferredAiModel,
 } from '../lib/ai-preference';
 import { useAuth } from '../lib/auth-context';
 
 interface AssistantStatus {
   available: boolean;
-  mode: 'auto' | 'local' | 'cloud';
-  activeEngine: 'ollama' | 'gemini' | 'none';
-  activeModel: string | null;
-  ollamaReachable: boolean;
-  ollamaModels: string[];
-  cloudConfigured: boolean;
-  cloudModel: string;
 }
 
 interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
-  engine?: 'ollama' | 'gemini' | 'none';
-  model?: string;
 }
 
 export function AssistantWidget() {
@@ -49,7 +34,6 @@ export function AssistantWidget() {
   const [status, setStatus] = useState<AssistantStatus | null>(null);
   const [statusLoading, setStatusLoading] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
-  const [selectedLocalModel, setSelectedLocalModel] = useState<string>(() => getPreferredAiModel());
   const [selectedLang, setSelectedLang] = useState<AiLanguage>(() => getPreferredAiLanguage());
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
@@ -57,6 +41,12 @@ export function AssistantWidget() {
   const [error, setError] = useState<string | null>(null);
 
   const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const openAssistant = () => setOpen(true);
+    window.addEventListener('zandogo:open-assistant', openAssistant);
+    return () => window.removeEventListener('zandogo:open-assistant', openAssistant);
+  }, []);
 
   const roleContext = useMemo<'CLIENT' | 'VENDOR' | 'ADMIN'>(() => {
     if (location.pathname.startsWith('/admin')) return 'ADMIN';
@@ -88,17 +78,11 @@ export function AssistantWidget() {
     ];
   }, [roleContext]);
 
-  async function refreshStatus(preferred?: string) {
+  async function refreshStatus() {
     setStatusLoading(true);
     try {
-      const activePref = preferred !== undefined ? preferred : getPreferredAiModel();
-      const qs = activePref ? `?preferredModel=${encodeURIComponent(activePref)}` : '';
-      const { data } = await api.get<AssistantStatus>(`/assistant/status${qs}`);
+      const { data } = await api.get<AssistantStatus>('/assistant/status');
       setStatus(data);
-      if (activePref && data.ollamaReachable && !data.ollamaModels.includes(activePref)) {
-        setSelectedLocalModel('');
-        setPreferredAiModel('');
-      }
     } catch {
       setStatus(null);
     } finally {
@@ -137,7 +121,7 @@ export function AssistantWidget() {
 
   useEffect(() => {
     if (open) {
-      refreshStatus(selectedLocalModel);
+      refreshStatus();
       if (user) {
         loadPersistedHistory();
       }
@@ -166,13 +150,12 @@ export function AssistantWidget() {
     setSending(true);
 
     try {
-      const { data } = await api.post<{ reply: string; engine: 'ollama' | 'gemini'; model: string }>(
+      const { data } = await api.post<{ reply: string }>(
         '/assistant/chat',
         {
           message: trimmed,
           history: messages.slice(-8).map((m) => ({ role: m.role, content: m.content })),
           roleContext,
-          preferredModel: selectedLocalModel || getPreferredAiModel() || undefined,
           currentRoute: location.pathname,
           language: selectedLang,
         },
@@ -184,15 +167,13 @@ export function AssistantWidget() {
           id: `a-${Date.now()}`,
           role: 'assistant',
           content: data.reply,
-          engine: data.engine,
-          model: data.model,
         },
       ]);
-      refreshStatus(selectedLocalModel);
+      refreshStatus();
     } catch (err: any) {
       const msg =
         err?.response?.data?.message ||
-        "Impossible de joindre l'assistant IA pour le moment. Vérifiez Ollama en local ou le service en ligne.";
+        "L'assistant est momentanément indisponible. Réessayez dans quelques instants.";
       setError(msg);
     } finally {
       setSending(false);
@@ -211,7 +192,7 @@ export function AssistantWidget() {
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-3 z-50 inline-flex min-h-11 items-center gap-2 rounded-card bg-nuit hover:bg-nuit/95 text-safran border border-safran/40 px-4 py-3 text-xs font-display font-bold shadow-xl transition-transform hover:-translate-y-0.5 lg:bottom-5 lg:right-5 lg:z-40"
+          className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-3 z-50 hidden min-h-11 items-center gap-2 rounded-card border border-safran/40 bg-nuit px-4 py-3 text-xs font-display font-bold text-safran shadow-xl transition-transform hover:-translate-y-0.5 hover:bg-nuit/95 lg:bottom-5 lg:right-5 lg:z-40 lg:inline-flex"
           aria-label="Ouvrir l'Assistant IA ZandoGo"
           aria-expanded={open}
         >
@@ -260,9 +241,9 @@ export function AssistantWidget() {
                 )}
                 <button
                   type="button"
-                  onClick={() => refreshStatus(selectedLocalModel || undefined)}
+                  onClick={() => refreshStatus()}
                   disabled={statusLoading || historyLoading}
-                  title="Re-détecter Ollama local / Cloud"
+                  title="Vérifier la disponibilité de l’assistant"
                   className="p-1.5 rounded-lg text-brume/70 hover:text-safran hover:bg-white/10 transition disabled:opacity-40"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${statusLoading || historyLoading ? 'animate-spin' : ''}`} />
@@ -280,65 +261,24 @@ export function AssistantWidget() {
 
             {/* Detected Engine Status Strip */}
             <div className="mt-2.5 pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-              {status?.activeEngine === 'ollama' ? (
-                <span className="inline-flex items-center gap-1.5 text-seve font-semibold bg-seve/15 border border-seve/35 px-2 py-0.5 rounded">
-                  <Cpu className="w-3 h-3 shrink-0" />
-                  <span>Local · Ollama ({status.activeModel})</span>
-                </span>
-              ) : status?.activeEngine === 'gemini' ? (
-                <span className="inline-flex items-center gap-1.5 text-safran font-semibold bg-safran/15 border border-safran/35 px-2 py-0.5 rounded">
-                  <Cloud className="w-3 h-3 shrink-0" />
-                  <span>En ligne · Modèle Cloud</span>
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 text-wax font-semibold bg-wax/15 border border-wax/35 px-2 py-0.5 rounded">
-                  <AlertTriangle className="w-3 h-3 shrink-0" />
-                  <span>{statusLoading ? 'Détection…' : 'Aucun moteur actif'}</span>
-                </span>
-              )}
+              <span className={status?.available ? 'text-seve' : 'text-brume/70'}>
+                {statusLoading ? 'Connexion…' : status?.available ? 'Assistant disponible' : 'Assistant momentanément indisponible'}
+              </span>
 
               <div className="flex items-center gap-1.5 flex-wrap">
-                <select
+                <input
                   value={selectedLang}
                   onChange={(e) => {
-                    const nextLang = e.target.value as AiLanguage;
+                    const nextLang = e.target.value.slice(0, 80) as AiLanguage;
                     setSelectedLang(nextLang);
                     setPreferredAiLanguage(nextLang);
                   }}
-                  title="Langue de réponse de l'assistant"
-                  aria-label="Langue de réponse de l'assistant"
-                  className="rounded bg-white/10 border border-white/15 px-2 py-0.5 text-[10px] font-mono text-brume outline-none focus:border-safran"
-                >
-                  {AI_LANGUAGES.map((l) => (
-                    <option key={l.code} value={l.code} className="bg-nuit text-white">
-                      {l.label}
-                    </option>
-                  ))}
-                </select>
+                  placeholder="Auto / Français / العربية…"
+                  title="Saisissez la langue de réponse souhaitée"
+                  aria-label="Langue de réponse de l'assistant (toutes langues)"
+                  className="w-36 rounded bg-white/10 border border-white/15 px-2 py-1 text-[10px] text-brume placeholder:text-brume/45 outline-none focus:border-safran"
+                />
 
-                {status && status.ollamaModels.length > 1 && (
-                  <select
-                    value={selectedLocalModel}
-                    onChange={(e) => {
-                      const next = e.target.value;
-                      setSelectedLocalModel(next);
-                      setPreferredAiModel(next);
-                      refreshStatus(next);
-                    }}
-                    title="Modèle Ollama utilisé dans toute l'application"
-                    aria-label="Choisir le modèle Ollama local"
-                    className="rounded bg-white/10 border border-white/15 px-2 py-0.5 text-[10px] font-mono text-brume outline-none focus:border-safran max-w-[140px]"
-                  >
-                    <option value="" className="bg-nuit text-white">
-                      Auto ({status.activeModel || status.ollamaModels[0]})
-                    </option>
-                    {status.ollamaModels.map((m) => (
-                      <option key={m} value={m} className="bg-nuit text-white">
-                        {m}
-                      </option>
-                    ))}
-                  </select>
-                )}
               </div>
             </div>
           </div>
@@ -348,7 +288,7 @@ export function AssistantWidget() {
             {messages.length === 0 ? (
               <div className="space-y-3">
                 <div className="p-3 rounded-card bg-white border border-encre/10 text-xs text-encre/80 leading-relaxed">
-                  Bonjour ! Je détecte automatiquement <strong>Ollama en local</strong> sur votre ordinateur lorsque vous testez hors ligne, et je bascule sur le <strong>modèle en ligne</strong> dès que la plateforme est déployée. Posez-moi une question :
+                  Bonjour ! Je peux vous aider à trouver un produit, comparer une offre ou comprendre la livraison. Choisissez une langue ci-dessus ou laissez « auto » pour suivre la langue de votre message.
                 </div>
                 <div className="space-y-1.5">
                   {quickPrompts.map((qp) => (
@@ -370,6 +310,7 @@ export function AssistantWidget() {
                   className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
                 >
                   <div
+                    dir="auto"
                     className={`max-w-[88%] rounded-card px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${
                       m.role === 'user'
                         ? 'bg-nuit text-brume font-medium'
@@ -378,11 +319,6 @@ export function AssistantWidget() {
                   >
                     {m.content}
                   </div>
-                  {m.role === 'assistant' && m.model && (
-                    <span className="mt-1 text-[10px] font-mono text-encre/45 px-1">
-                      {m.engine === 'ollama' ? `Ollama local (${m.model})` : `Cloud (${m.model})`}
-                    </span>
-                  )}
                 </div>
               ))
             )}
