@@ -2,6 +2,7 @@ import { FormEvent, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { GoogleLogin, GoogleOAuthProvider } from '@react-oauth/google';
 import { useAuth } from '../lib/auth-context';
+import { PasswordInput } from '../components/PasswordInput';
 
 export function LoginPage() {
   const { login, loginWithGoogle } = useAuth();
@@ -73,9 +74,8 @@ export function LoginPage() {
                 Mot de passe oublié ?
               </Link>
             </div>
-            <input
+            <PasswordInput
               id="password"
-              type="password"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}

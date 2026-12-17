@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { KeyRound, CheckCircle2, ArrowLeft, ShieldCheck } from 'lucide-react';
 import { api } from '../lib/api';
+import { PasswordInput } from '../components/PasswordInput';
 
 export function ForgotPasswordPage() {
   const navigate = useNavigate();
@@ -151,9 +152,8 @@ export function ForgotPasswordPage() {
               <label className="block font-semibold text-encre/80 mb-1.5" htmlFor="fp-new-pwd">
                 Nouveau mot de passe (min. 10 caractères)
               </label>
-              <input
+              <PasswordInput
                 id="fp-new-pwd"
-                type="password"
                 required
                 minLength={10}
                 value={newPassword}
@@ -166,9 +166,8 @@ export function ForgotPasswordPage() {
               <label className="block font-semibold text-encre/80 mb-1.5" htmlFor="fp-confirm-pwd">
                 Confirmer le nouveau mot de passe
               </label>
-              <input
+              <PasswordInput
                 id="fp-confirm-pwd"
-                type="password"
                 required
                 minLength={10}
                 value={confirmPassword}

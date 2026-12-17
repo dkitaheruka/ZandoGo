@@ -4,6 +4,7 @@ import { GoogleLogin, GoogleOAuthProvider } from '@react-oauth/google';
 import { ShieldCheck } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth-context';
+import { PasswordInput } from '../components/PasswordInput';
 
 export function RegisterPage() {
   const { register, loginWithGoogle, refreshUser } = useAuth();
@@ -109,9 +110,8 @@ export function RegisterPage() {
 
               <div>
                 <label htmlFor="register-password" className="mb-1.5 block font-semibold text-encre/80">Mot de passe (10 caractères minimum)</label>
-                <input
+                <PasswordInput
                   id="register-password"
-                  type="password"
                   required
                   minLength={10}
                   maxLength={64}
