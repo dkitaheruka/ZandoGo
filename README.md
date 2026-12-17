@@ -97,11 +97,11 @@ Pour préparer les fichiers statiques utilisés par Caddy dans Compose, exécute
 - ✅ Parcours client : accueil, catalogue filtrable, produit, panier, checkout (adresse GPS + paiement).
 - ✅ Espace vendeur : boutiques, création de boutique, KYC, gestion du catalogue et publication/désactivation des produits.
 - ✅ Espace admin : validation KYC, validation des boutiques, candidatures livreurs, litiges (décision réservée au SUPER_ADMIN), taux de change.
-- ✅ Espace livreur : candidature, statut disponible/hors-ligne avec envoi de position (`watchPosition`), liste des courses en cours et historique, actions de statut, ping GPS périodique pendant une course active, confirmation avec preuve obligatoire.
+- ✅ Espace livreur : candidature, statut disponible/hors-ligne avec envoi de position (`watchPosition`), liste des courses en cours et historique, actions de statut, ping GPS périodique pendant une course active, confirmation avec preuve obligatoire (OTP, photo téléversée ou signature capturée puis téléversée).
 - ✅ Client Socket.io pour notifications, chat et suivi de livraison en direct; la position est proposée sous forme de lien cartographique, sans carte embarquée.
 - ✅ Paiement carte via Stripe Elements, avec `VITE_STRIPE_PUBLISHABLE_KEY` à renseigner dans l'environnement frontend.
 - ✅ Upload de fichiers par URL signée : documents KYC dans un bucket privé et images produit dans le bucket public.
-- ⬜ La preuve photo/signature de livraison attend encore un lien de fichier; l'upload direct depuis ce parcours reste à raccorder.
+- ✅ Preuves photo/signature de livraison : sélection galerie ou caméra mobile, compression des images, capture de signature au doigt/souris et upload via le stockage configuré. Le fonctionnement de bout en bout reste à valider avec PostgreSQL et un stockage local/S3 actif.
 
 Les contrôles de rôle côté React sont un confort d'affichage : la vérification qui fait foi est toujours faite par l'API. Les builds ne remplacent pas les tests d'intégration; les services Compose et les flux de paiement réels n'ont pas encore été exécutés dans cet environnement.
 
