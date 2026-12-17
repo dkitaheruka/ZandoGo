@@ -19,7 +19,6 @@ import {
   Bike,
   Scale,
   Home,
-  LayoutGrid,
   CircleUserRound,
   LifeBuoy,
 } from 'lucide-react';
@@ -124,9 +123,9 @@ export function Layout({ children }: { children: ReactNode }) {
   function handleSearchSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (searchQuery.trim()) {
-      navigate(`/products?q=${encodeURIComponent(searchQuery.trim())}`);
+      navigate(`/?q=${encodeURIComponent(searchQuery.trim())}`);
     } else {
-      navigate('/products');
+      navigate('/');
     }
   }
 
@@ -462,7 +461,7 @@ export function Layout({ children }: { children: ReactNode }) {
 
         <nav aria-label="Explorer ZandoGo" className="border-t border-encre/5 bg-white/85 lg:hidden">
           <div className="mx-auto flex h-10 max-w-7xl items-center gap-2 overflow-x-auto px-3 text-[11px] [scrollbar-width:none]">
-            <Link to="/products" className="shrink-0 rounded-full bg-seve px-3 py-1.5 font-semibold text-white">Catalogue</Link>
+            <Link to="/" className="shrink-0 rounded-full bg-seve px-3 py-1.5 font-semibold text-white">Catalogue</Link>
             <Link to="/stores" className="inline-flex shrink-0 items-center gap-1 rounded-full bg-brume px-3 py-1.5 font-semibold text-nuit"><Store className="h-3.5 w-3.5 text-seve" />Boutiques</Link>
             <Link to="/stores?agencies=1" className="inline-flex shrink-0 items-center gap-1 rounded-full bg-brume px-3 py-1.5 font-semibold text-nuit"><Truck className="h-3.5 w-3.5 text-seve" />Agences</Link>
             <Link to="/products?type=DIGITAL" className="shrink-0 rounded-full bg-brume px-3 py-1.5 font-semibold text-nuit">Livres & PDF</Link>
@@ -494,7 +493,7 @@ export function Layout({ children }: { children: ReactNode }) {
         {/* Secondary Category Navigation Strip */}
         <div className="hidden lg:block border-t border-encre/5 bg-white/70">
           <div className="mx-auto max-w-7xl px-6 h-10 flex items-center gap-5 text-xs font-medium text-encre/70">
-            <Link to="/products" className="font-semibold text-nuit hover:text-seve whitespace-nowrap flex items-center gap-1.5">
+            <Link to="/" className="font-semibold text-nuit hover:text-seve whitespace-nowrap flex items-center gap-1.5">
               <Layers className="w-3.5 h-3.5 text-seve" />
               <span>Tout voir</span>
             </Link>
@@ -515,6 +514,7 @@ export function Layout({ children }: { children: ReactNode }) {
                 <Link to="/products?type=DIGITAL" className="flex items-center gap-2 rounded-lg px-3 py-2.5 hover:bg-brume hover:text-seve"><FileText className="h-3.5 w-3.5" />Livres PDF</Link>
                 <Link to="/products?category=cat-6" className="flex items-center gap-2 rounded-lg px-3 py-2.5 hover:bg-brume hover:text-seve"><Truck className="h-3.5 w-3.5" />Transport au km</Link>
                 <Link to="/products?type=SERVICE" className="flex items-center gap-2 rounded-lg px-3 py-2.5 hover:bg-brume hover:text-seve"><Sparkles className="h-3.5 w-3.5" />Services</Link>
+                <Link to="/about" className="block rounded-lg px-3 py-2.5 hover:bg-brume hover:text-seve">À propos de ZandoGo</Link>
               </div>
             </div>
             <Link to="/support" className="inline-flex items-center gap-1.5 whitespace-nowrap hover:text-seve"><LifeBuoy className="h-3.5 w-3.5 text-seve" /> Aide & contact</Link>
@@ -543,14 +543,14 @@ export function Layout({ children }: { children: ReactNode }) {
           <span>Accueil</span>
         </Link>
         <Link
-          to="/products"
-          aria-current={location.pathname.startsWith('/products') ? 'page' : undefined}
+          to="/stores"
+          aria-current={location.pathname.startsWith('/stores') ? 'page' : undefined}
           className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-t-lg text-[10px] font-semibold ${
-            location.pathname.startsWith('/products') ? 'text-seve' : 'text-encre/55'
+            location.pathname.startsWith('/stores') ? 'text-seve' : 'text-encre/55'
           }`}
         >
-          <LayoutGrid className="h-5 w-5" />
-          <span>Catégories</span>
+          <Store className="h-5 w-5" />
+          <span>Boutiques</span>
         </Link>
         <Link
           to={user ? '/chat' : '/login'}
@@ -625,6 +625,11 @@ export function Layout({ children }: { children: ReactNode }) {
               Protection &amp; Confiance
             </h4>
             <ul className="space-y-2 text-brume/65">
+              <li>
+                <Link to="/about" className="hover:text-safran transition-colors">
+                  À propos de ZandoGo
+                </Link>
+              </li>
               <li>
                 <Link to="/escrow-policy" className="hover:text-safran transition-colors">
                   Paiement sous séquestre ZandoGo
