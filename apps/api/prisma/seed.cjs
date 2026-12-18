@@ -3,8 +3,18 @@ const { PrismaClient } = require('@prisma/client');
 const { PrismaPg } = require('@prisma/adapter-pg');
 const bcrypt = require('bcrypt');
 
-if (process.env.NODE_ENV === 'production') {
-  console.error('Le seed de démonstration est interdit en production.');
+// if (process.env.NODE_ENV === 'production') {
+//   console.error('Le seed de démonstration est interdit en production.');
+//   process.exit(1);
+// }
+
+if (
+  process.env.NODE_ENV === 'production' &&
+  process.env.ALLOW_DEMO_SEED !== 'true'
+) {
+  console.error(
+    'Seed bloqué : définis ALLOW_DEMO_SEED=true uniquement sur une base de test.'
+  );
   process.exit(1);
 }
 
