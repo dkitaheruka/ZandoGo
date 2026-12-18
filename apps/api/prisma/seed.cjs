@@ -86,33 +86,33 @@ async function main() {
 
   // 2. Comptes de test & administration (idempotent)
   const adminUser = await upsertUserWithRole({
-    email: process.env.SEED_ADMIN_EMAIL || 'admin@demo.zandogo.local',
-    phone: process.env.SEED_ADMIN_PHONE || '+243810000001',
-    password: process.env.SEED_ADMIN_PASSWORD || 'DemoZandoGo2026!',
-    fullName: 'Super Admin Démo',
+    email: process.env.SEED_ADMIN_EMAIL || 'dkitaheruka@gmail.com',
+    phone: process.env.SEED_ADMIN_PHONE || '+243987489410',
+    password: process.env.SEED_ADMIN_PASSWORD || 'Kit@heruka2006',
+    fullName: 'David KITAHERUKA',
     role: 'SUPER_ADMIN',
   });
 
   const vendorUser = await upsertUserWithRole({
-    email: 'vendeur@demo.zandogo.local',
-    phone: '+243810000002',
-    password: 'DemoZandoGo2026!',
-    fullName: 'Vendeur Démo',
+    email: 'sabuni@gmail.com',
+    phone: '+243994123945',
+    password: 'Sabuni1234',
+    fullName: 'Sabuni ZAWADI',
     role: 'VENDOR_OWNER',
   });
 
-  const buyerUser = await upsertUserWithRole({
-    email: 'client@demo.zandogo.local',
-    phone: '+243810000003',
-    password: 'DemoZandoGo2026!',
-    fullName: 'Client Démo',
-    role: 'CUSTOMER',
-  });
+  // const buyerUser = await upsertUserWithRole({
+  //   email: 'client@demo.zandogo.local',
+  //   phone: '+243810000003',
+  //   password: 'DemoZandoGo2026!',
+  //   fullName: 'Client Démo',
+  //   role: 'CUSTOMER',
+  // });
 
   const driverUser = await upsertUserWithRole({
-    email: 'livreur@demo.zandogo.local',
-    phone: '+243810000004',
-    password: 'DemoZandoGo2026!',
+    email: 'david@gmail.com',
+    phone: '+243848710936',
+    password: 'David1234',
     fullName: 'Livreur Démo',
     role: 'DELIVERY_AGENT',
   });
