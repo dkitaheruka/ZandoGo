@@ -232,19 +232,19 @@ export function ProductListPage() {
     });
 
   return (
-    <section className="mx-auto max-w-7xl px-3 py-5 sm:px-6 sm:py-6">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-encre/10 pb-5">
+    <section className="mx-auto max-w-7xl px-2.5 py-2 sm:px-5 sm:py-3">
+      <div className="flex flex-wrap items-end justify-between gap-2 border-b border-encre/10 pb-2">
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold text-seve uppercase tracking-wider">
-            <span className="px-3 py-0.5 rounded-full bg-seve/10 border border-seve/25 text-seve flex items-center gap-1.5 font-bold text-[10px]">
-              <Layers className="w-3.5 h-3.5 text-seve" />
+            <span className="px-2.5 py-0.5 rounded-full bg-seve/10 border border-seve/25 text-seve flex items-center gap-1.5 font-bold text-[10px]">
+              <Layers className="w-3 h-3 text-seve" />
               <span>Place de Marché Universelle ZandoGo</span>
             </span>
           </div>
-          <h1 className="mt-2 font-display text-3xl md:text-4xl font-extrabold text-nuit tracking-tight">
+          <h1 className="mt-1.5 font-display text-2xl md:text-3xl font-extrabold text-nuit tracking-tight">
             Offres & Catalogues RDC
           </h1>
-          <p className="mt-2 text-xs text-encre/70 max-w-xl">
+          <p className="mt-1 text-xs text-encre/70 max-w-xl">
             Fournisseurs et commerçants vérifiés basés à Goma (Nord-Kivu) avec expédition vers Bukavu, Butembo, Beni, Sake, Lubumbashi et Kinshasa. Vente au détail dès 1 pièce et en gros avec transport suivi.
           </p>
         </div>
@@ -315,7 +315,7 @@ export function ProductListPage() {
       )}
 
       {/* One compact, expandable catalogue filter bar */}
-      <div className="sticky top-[calc(10.25rem+env(safe-area-inset-top))] z-20 -mx-3 mt-4 border-y border-encre/10 bg-brume/95 px-3 py-2 shadow-sm backdrop-blur-md sm:top-[calc(12.5rem+env(safe-area-inset-top))] sm:-mx-6 sm:px-6 lg:static lg:mx-0 lg:rounded-xl lg:border lg:bg-white/95 lg:px-3 lg:shadow-xs">
+      <div className="sticky top-[calc(8.4rem+env(safe-area-inset-top))] z-20 -mx-2.5 mt-2 border-y border-encre/10 bg-brume/95 px-2.5 py-1 shadow-sm backdrop-blur-md sm:top-[calc(10.25rem+env(safe-area-inset-top))] sm:-mx-5 sm:px-5 lg:static lg:mx-0 lg:rounded-xl lg:border lg:bg-white/95 lg:px-2.5 lg:shadow-xs">
         <div className="flex min-h-10 items-center gap-2">
           <label className="sr-only" htmlFor="catalogue-type-filter">Type d’offre</label>
           <select id="catalogue-type-filter" value={typeFilter} onChange={(event) => handleSelectType(event.target.value as TypeFilter)} className="min-h-10 max-w-[9rem] rounded-lg border border-encre/15 bg-white px-2.5 text-xs font-semibold text-nuit outline-none focus:border-seve">
@@ -334,7 +334,7 @@ export function ProductListPage() {
           {activeFilterCount > 0 && <button type="button" onClick={resetAllFilters} className="min-h-10 shrink-0 px-2 text-[11px] font-semibold text-seve hover:underline">Effacer</button>}
         </div>
         {filtersOpen && (
-          <div id="catalogue-more-filters" className="mt-2 grid grid-cols-1 gap-2 border-t border-encre/10 pt-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div id="catalogue-more-filters" className="mt-1.5 grid grid-cols-1 gap-2 border-t border-encre/10 pt-2 sm:grid-cols-2 lg:grid-cols-4">
             <label className="text-[10px] font-semibold text-encre/60">
               Catégorie
               <select value={selectedCategory} onChange={(event) => handleSelectCategory(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border border-encre/15 bg-white px-2.5 text-xs text-nuit outline-none focus:border-seve">
@@ -389,13 +389,13 @@ export function ProductListPage() {
       )}
 
       {loading ? (
-        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+        <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-2.5 lg:grid-cols-4 xl:grid-cols-5">
           {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((k) => (
             <div key={k} className="h-56 rounded-card bg-encre/5 animate-pulse" />
           ))}
         </div>
       ) : filteredProducts.length > 0 ? (
-        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+        <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-2.5 lg:grid-cols-4 xl:grid-cols-5">
           {filteredProducts.map((product) => (
             <ProductCard key={product.id} product={product} />
           ))}

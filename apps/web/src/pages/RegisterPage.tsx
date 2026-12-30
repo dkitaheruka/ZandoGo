@@ -21,6 +21,9 @@ export function RegisterPage() {
   const [loading, setLoading] = useState(false);
 
   const [otpStep, setOtpStep] = useState(false);
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpChannel, setOtpChannel] = useState<string>('');
+  const [showManualOtp, setShowManualOtp] = useState(false);
   const [otpCode, setOtpCode] = useState('');
   const [devOtpPreview, setDevOtpPreview] = useState<string | null>(null);
   const [otpNotice, setOtpNotice] = useState<string | null>(null);
@@ -38,14 +41,19 @@ export function RegisterPage() {
         preferredCurrency: currency,
       });
       if (result?.verificationPending) {
-        setDevOtpPreview(result.devOtpPreview || null);
         const delivery = result.verificationDelivery;
+        const sent = Boolean(delivery?.sent);
+        setOtpSent(sent);
+        setOtpChannel(delivery?.channel || '');
+        setDevOtpPreview(result.devOtpPreview || null);
+        setShowManualOtp(sent || Boolean(result.devOtpPreview));
         setOtpNotice(
-          delivery?.sent
-            ? 'Le fournisseur SMS a accepté le code. Sa réception peut prendre quelques instants.'
-            : delivery?.status === 'EMAIL_DELIVERY_NOT_CONFIGURED'
-              ? 'La vérification par e-mail n’est pas configurée. Ajoutez un numéro de téléphone pour recevoir un code par SMS.'
-              : 'Le SMS n’a pas été accepté. Vérifiez le numéro puis demandez un nouveau code.',
+          delivery?.message ||
+            (sent
+              ? delivery?.channel === 'EMAIL'
+                ? 'Un code OTP à 6 chiffres a été envoyé à votre adresse e-mail (vérifiez aussi les spams).'
+                : 'Un code OTP à 6 chiffres a été envoyé par SMS.'
+              : 'Votre compte est créé et vous êtes connecté ! L’envoi automatique du code OTP (SMS / e-mail) n’est pas encore actif sur la plateforme.'),
         );
         setOtpStep(true);
       } else {
@@ -87,16 +95,27 @@ export function RegisterPage() {
         message?: string;
         devOtpPreview?: string;
         sent?: boolean;
+        channel?: string;
       }>('/auth/resend-otp');
       if (data?.devOtpPreview) setDevOtpPreview(data.devOtpPreview);
-      setOtpNotice(data?.message || 'Nouveau code OTP envoyé.');
+      if (data?.sent) {
+        setOtpSent(true);
+        setOtpChannel(data.channel || otpChannel);
+        setShowManualOtp(true);
+      }
+      setOtpNotice(
+        data?.message ||
+          (data?.sent
+            ? 'Nouveau code OTP envoyé.'
+            : 'Aucun service SMS ou e-mail n’est actif actuellement pour envoyer le code.'),
+      );
     } catch {
       setError('Impossible de renvoyer un code pour le moment.');
     }
   }
 
   return (
-    <div className="mx-auto max-w-lg px-3 py-6 sm:px-6 sm:py-16">
+    <div className="mx-auto max-w-lg px-3 py-4 sm:px-6 sm:py-8">
       <div className="rounded-card bg-white border border-encre/10 p-4 shadow-xs sm:p-8">
         {!otpStep ? (
           <>
@@ -192,10 +211,18 @@ export function RegisterPage() {
           <form onSubmit={handleVerifyOtp} className="space-y-4 text-xs">
             <div className="flex items-center gap-2.5 text-seve">
               <ShieldCheck className="w-6 h-6" />
-              <h1 className="font-display text-2xl font-bold text-nuit">Confirmez votre compte</h1>
+              <h1 className="font-display text-2xl font-bold text-nuit">
+                {otpSent || devOtpPreview ? 'Confirmez votre compte' : 'Compte créé avec succès !'}
+              </h1>
             </div>
             <p className="text-encre/70 leading-relaxed">
-              Votre compte est créé. Saisissez le code OTP à 6 chiffres reçu pour activer le badge Compte Vérifié.
+              {otpSent
+                ? otpChannel === 'EMAIL'
+                  ? `Votre compte est créé. Saisissez le code OTP à 6 chiffres envoyé à ${email.trim() || 'votre adresse e-mail'}.`
+                  : `Votre compte est créé. Saisissez le code OTP à 6 chiffres envoyé par SMS au ${phone.trim() || 'numéro indiqué'}.`
+                : devOtpPreview
+                  ? 'Votre compte est créé. Utilisez le code OTP de test local ci-dessous pour activer votre compte.'
+                  : 'Votre compte ZandoGo est prêt et vous êtes déjà connecté. Vous pouvez commander, négocier et utiliser la plateforme immédiatement.'}
             </p>
 
             {devOtpPreview && (
@@ -214,50 +241,91 @@ export function RegisterPage() {
               </div>
             )}
 
-            {otpNotice && <p className="text-seve font-medium">{otpNotice}</p>}
-
-            <div>
-              <label className="mb-1.5 block font-semibold text-encre/80" htmlFor="register-otp">
-                Code OTP à 6 chiffres
-              </label>
-              <input
-                id="register-otp"
-                type="text"
-                required
-                maxLength={6}
-                value={otpCode}
-                onChange={(e) => setOtpCode(e.target.value)}
-                placeholder="123456"
-                className="w-full rounded-card border border-encre/20 bg-brume/30 px-4 py-2.5 font-mono text-sm tracking-widest text-nuit outline-none focus:border-seve"
-              />
-            </div>
-
-            {error && <p className="text-xs text-wax font-medium" role="alert">{error}</p>}
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="submit"
-                disabled={loading || otpCode.trim().length < 4}
-                className="flex-1 rounded-card bg-seve py-3 font-display font-bold text-brume hover:bg-seve/90 disabled:opacity-60"
+            {otpNotice && (
+              <div
+                className={`rounded-card border p-3 font-medium ${
+                  otpSent
+                    ? 'border-seve/25 bg-seve/10 text-seve'
+                    : 'border-safran/50 bg-safran/15 text-nuit'
+                }`}
               >
-                {loading ? 'Validation…' : 'Activer mon compte'}
-              </button>
-              <button
-                type="button"
-                onClick={handleResendOtp}
-                className="px-4 py-3 rounded-card border border-encre/15 font-semibold text-encre/80 hover:text-nuit"
-              >
-                Renvoyer
-              </button>
-            </div>
+                {otpNotice}
+              </div>
+            )}
 
-            <button
-              type="button"
-              onClick={() => navigate(redirectTarget, { replace: true })}
-              className="w-full text-center text-[11px] text-encre/55 hover:text-nuit underline pt-1"
-            >
-              Vérifier plus tard depuis mon profil →
-            </button>
+            {showManualOtp ? (
+              <>
+                <div>
+                  <label className="mb-1.5 block font-semibold text-encre/80" htmlFor="register-otp">
+                    Code OTP à 6 chiffres
+                  </label>
+                  <input
+                    id="register-otp"
+                    type="text"
+                    required
+                    maxLength={6}
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value)}
+                    placeholder="123456"
+                    className="w-full rounded-card border border-encre/20 bg-brume/30 px-4 py-2.5 font-mono text-sm tracking-widest text-nuit outline-none focus:border-seve"
+                  />
+                </div>
+
+                {error && <p className="text-xs text-wax font-medium" role="alert">{error}</p>}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="submit"
+                    disabled={loading || otpCode.trim().length < 4}
+                    className="flex-1 rounded-card bg-seve py-3 font-display font-bold text-brume hover:bg-seve/90 disabled:opacity-60"
+                  >
+                    {loading ? 'Validation…' : 'Activer mon compte'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResendOtp}
+                    className="px-4 py-3 rounded-card border border-encre/15 font-semibold text-encre/80 hover:text-nuit"
+                  >
+                    Renvoyer
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => navigate(redirectTarget, { replace: true })}
+                  className="w-full text-center text-[11px] text-encre/55 hover:text-nuit underline pt-1"
+                >
+                  Vérifier plus tard depuis mon profil →
+                </button>
+              </>
+            ) : (
+              <div className="space-y-2.5 pt-1">
+                {error && <p className="text-xs text-wax font-medium" role="alert">{error}</p>}
+                <button
+                  type="button"
+                  onClick={() => navigate(redirectTarget, { replace: true })}
+                  className="w-full rounded-card bg-seve py-3 font-display font-bold text-brume hover:bg-seve/90 transition"
+                >
+                  Continuer vers ZandoGo
+                </button>
+                <div className="flex items-center justify-center gap-4 pt-1 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={handleResendOtp}
+                    className="text-seve font-semibold hover:underline"
+                  >
+                    Réessayer l’envoi du code
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowManualOtp(true)}
+                    className="text-encre/60 hover:text-nuit underline"
+                  >
+                    J’ai déjà un code
+                  </button>
+                </div>
+              </div>
+            )}
           </form>
         )}
       </div>

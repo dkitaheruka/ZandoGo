@@ -179,6 +179,8 @@ export interface VendorStore {
   isTransportAgency?: boolean;
   transportDestinations?: TransportDestination[];
   immediateWithdrawalEnabled?: boolean;
+  deliveryConfig?: Partial<StoreDeliveryConfig> & { hasDefaultAgent?: boolean };
+  userStoreRole?: 'OWNER' | 'STAFF';
   status: 'PENDING' | 'ACTIVE' | 'SUSPENDED';
   fulfillmentMode?: string;
   commissionRate?: number;
@@ -200,14 +202,35 @@ export interface VendorStore {
   createdAt?: string;
 }
 
+export interface StoreDeliveryConfig {
+  defaultAgentId: string | null;
+  defaultAgentName: string | null;
+  fixedFeeUsd: number | null;
+  negotiableWithClient: boolean;
+  updatedAt?: string | null;
+}
+
+export interface VendorDeliveryAgentOption {
+  id: string;
+  userId: string;
+  fullName: string;
+  vehicleType: string;
+  affiliation: 'PLATFORM_POOL' | 'VENDOR_DEDICATED';
+  isOwnAgent: boolean;
+  status: 'AVAILABLE' | 'BUSY' | 'OFFLINE';
+  lastPingAt?: string | null;
+}
+
 export interface AppNotification {
   id: string;
+  type?: string;
   title: string;
   body: string;
   channel?: 'IN_APP' | 'SMS_AFRICASTALKING';
   smsRecipient?: string;
   actionUrl?: string;
   actionLabel?: string;
+  data?: Record<string, unknown> | null;
   isRead: boolean;
   createdAt: string;
 }
@@ -231,16 +254,21 @@ export interface DeliveryJob {
   pickupLng: number;
   dropoffLat: number;
   dropoffLng: number;
+  deliveryOptionCode?: string | null;
+  pickupRouteUrl?: string;
+  dropoffRouteUrl?: string;
   clientGoogleMapsUrl?: string;
   otpCode?: string;
   deliveryProof?: { proofType: 'PHOTO' | 'SIGNATURE' | 'OTP_CODE'; fileUrl?: string; recordedAt: string };
-  agent?: { id?: string; vehicleType?: string; user: { fullName: string; phone?: string } } | null;
+  agent?: { id?: string; userId?: string; vehicleType?: string; user: { fullName: string; phone?: string } } | null;
   trackingPings?: { lat: number; lng: number; recordedAt: string }[];
   subOrder: {
-    store: { storeName: string; city?: string };
+    store: { id?: string; storeName: string; city?: string; ownerId?: string };
     order: {
       id: string;
       orderNumber: string;
+      customerId?: string;
+      customer?: { id?: string; fullName: string; phone?: string };
       total: string | number;
       shippingFee: string | number;
       currency: Currency;
@@ -370,6 +398,7 @@ export interface Cart {
         title: string;
         productType?: ProductType;
         pricingUnit?: PricingUnit;
+        store?: { id: string; storeName: string; slug: string };
         images: ProductImage[];
       };
     };

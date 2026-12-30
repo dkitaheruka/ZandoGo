@@ -9,6 +9,8 @@ interface RegisterResult {
     channel: string;
     sent: boolean;
     status: string;
+    provider?: string;
+    message?: string;
   };
 }
 
@@ -55,24 +57,57 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const refreshSession = useCallback(async () => {
+    try {
+      const { data } = await api.post<{ accessToken: string }>('/auth/refresh');
+      await establishSession(data.accessToken);
+      return true;
+    } catch (err: any) {
+      const status = err?.response?.status;
+      if (status === 401 || status === 403) {
+        setAccessToken(null);
+        setUser(null);
+      }
+      return false;
+    }
+  }, [establishSession]);
+
   useEffect(() => {
     let active = true;
-    api
-      .post<{ accessToken: string }>('/auth/refresh')
-      .then(({ data }) => establishSession(data.accessToken))
-      .catch(() => {
-        if (active) {
-          setAccessToken(null);
-          setUser(null);
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    refreshSession().finally(() => {
+      if (active) setLoading(false);
+    });
     return () => {
       active = false;
     };
-  }, [establishSession]);
+  }, [refreshSession]);
+
+  // Maintien silencieux de la session tant que l'utilisateur ne se déconnecte pas
+  useEffect(() => {
+    if (!user) return;
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshSession();
+      }
+    }, 12 * 60 * 1000);
+
+    const handleResume = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshSession();
+      }
+    };
+    const handleOnline = () => {
+      void refreshSession();
+    };
+
+    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [user, refreshSession]);
 
   useEffect(() => {
     const unsubscribe = onAccessTokenChanged((token) => {

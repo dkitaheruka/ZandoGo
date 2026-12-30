@@ -187,17 +187,17 @@ export function AssistantWidget() {
 
   return (
     <>
-      {/* Floating launcher button */}
+      {/* Floating icon-only launcher button */}
       {!open && (
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-3 z-50 hidden min-h-11 items-center gap-2 rounded-card border border-safran/40 bg-nuit px-4 py-3 text-xs font-display font-bold text-safran shadow-xl transition-transform hover:-translate-y-0.5 hover:bg-nuit/95 lg:bottom-5 lg:right-5 lg:z-40 lg:inline-flex"
+          className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-3 z-40 inline-flex h-12 w-12 items-center justify-center rounded-full border border-safran/45 bg-nuit text-safran shadow-xl transition-transform hover:-translate-y-0.5 hover:bg-nuit/95 active:scale-95 lg:bottom-5 lg:right-5"
           aria-label="Ouvrir l'Assistant IA ZandoGo"
+          title="Assistant IA ZandoGo"
           aria-expanded={open}
         >
-          <Sparkles className="w-4 h-4 shrink-0" />
-          <span>Assistant ZandoGo</span>
+          <Sparkles className="h-5 w-5 shrink-0" />
         </button>
       )}
 

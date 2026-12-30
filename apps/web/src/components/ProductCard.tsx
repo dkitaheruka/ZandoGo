@@ -16,10 +16,12 @@ import {
   ChevronRight,
   Video,
   MapPin,
+  MessageSquare,
 } from 'lucide-react';
 import { useStore } from '../lib/store-context';
 import { useAuth } from '../lib/auth-context';
 import { api } from '../lib/api';
+import { shouldHideCartButton } from '../lib/product-rules';
 import type { Product } from '../lib/types';
 
 const FALLBACK_IMAGE = '/src/assets/images/marketplace_parcel_default_1794567970796.jpg';
@@ -103,6 +105,38 @@ export function ProductCard({ product }: { product: Product }) {
       : null;
 
   const isOutOfStock = product.productType === 'PHYSICAL' && product.stockQty === 0;
+  const hideCart = shouldHideCartButton(product);
+  const showDiscussButton = product.productType === 'SERVICE' || hideCart;
+  const [chatBusy, setChatBusy] = useState(false);
+
+  async function handleDiscussOffer(e: MouseEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (chatBusy) return;
+    if (!user) {
+      navigate(`/login?redirect=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+      return;
+    }
+    setChatBusy(true);
+    setCartError(null);
+    try {
+      const { data } = await api.post<{ id: string }>('/chat/conversations', {
+        type: 'CUSTOMER_VENDOR',
+        storeId: product.store.id,
+        storeName: product.store.storeName,
+        productId: product.id,
+        productTitle: product.title,
+        productImage: product.images?.[0]?.url,
+        productPriceUsd: Number(product.basePriceUsd),
+        otherUserId: product.store.ownerId,
+      });
+      navigate('/chat', { state: { conversationId: data.id } });
+    } catch {
+      setCartError('Impossible d’ouvrir la conversation.');
+    } finally {
+      setChatBusy(false);
+    }
+  }
 
   async function handleQuickAddToCart(e: MouseEvent) {
     e.preventDefault();
@@ -219,14 +253,14 @@ export function ProductCard({ product }: { product: Product }) {
           )}
 
           {/* Type, Sponsored & Audience Badges */}
-          <div className="absolute top-2 left-2 flex flex-wrap items-center gap-1 max-w-[75%]">
+          <div className="absolute top-1.5 left-1.5 flex flex-wrap items-center gap-1 max-w-[75%]">
             {product.isSponsored && (
-              <span className="bg-safran text-nuit text-[9px] font-display font-extrabold px-2 py-0.5 rounded-full flex items-center gap-1 shadow-xs uppercase tracking-wide">
+              <span className="bg-safran text-nuit text-[9px] font-display font-extrabold px-1.5 py-0.5 rounded-full flex items-center gap-1 shadow-xs uppercase tracking-wide">
                 <Megaphone className="w-2.5 h-2.5 text-nuit" />
                 <span>Sponsorisé</span>
               </span>
             )}
-            <div className="bg-nuit/90 backdrop-blur-xs text-brume text-[9px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1 shadow-xs">
+            <div className="bg-nuit/90 backdrop-blur-xs text-brume text-[9px] font-semibold px-1.5 py-0.5 rounded-full flex items-center gap-1 shadow-xs">
               {product.productType === 'DIGITAL' && (
                 <>
                   <FileText className="w-2.5 h-2.5 text-safran" />
@@ -254,7 +288,7 @@ export function ProductCard({ product }: { product: Product }) {
           </div>
 
           {/* Wishlist & Compare Quick Actions */}
-          <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
+          <div className="absolute top-1.5 right-1.5 flex items-center gap-1">
             <button
               type="button"
               onClick={(e) => {
@@ -292,8 +326,8 @@ export function ProductCard({ product }: { product: Product }) {
           </div>
         </div>
 
-        <div className="p-2 flex flex-col flex-1 gap-1.5">
-          <div>
+        <div className="p-1.5 sm:p-2 flex flex-col flex-1 gap-1">
+          <div className="min-w-0">
             <div className="flex items-center justify-between gap-1 text-[10px] text-encre/60">
               <div className="flex items-center gap-1 min-w-0">
                 <span className="truncate font-medium text-encre/80">{product.store.storeName}</span>
@@ -317,7 +351,7 @@ export function ProductCard({ product }: { product: Product }) {
 
             {(product.store.city || product.store.province || product.store.country) && (
               <div
-                className="mt-0.5 flex min-w-0 items-center gap-1 text-[9px] leading-tight text-encre/55"
+                className="flex min-w-0 items-center gap-1 text-[9px] leading-tight text-encre/55"
                 title={[product.store.city, product.store.province, product.store.country].filter(Boolean).join(', ')}
               >
                 <MapPin className="h-2.5 w-2.5 shrink-0 text-seve" />
@@ -325,12 +359,15 @@ export function ProductCard({ product }: { product: Product }) {
               </div>
             )}
 
-            <h2 className="mt-0.5 line-clamp-2 font-bold text-encre text-xs leading-snug group-hover:text-seve transition-colors">
+            <h2
+              title={product.title}
+              className="mt-0.5 truncate font-bold text-encre text-xs leading-snug group-hover:text-seve transition-colors"
+            >
               {product.title}
             </h2>
 
             {product.store.isTransportAgency && product.store.transportDestinations && product.store.transportDestinations.length > 0 && (
-              <div className="mt-1 flex items-center gap-1 text-[10px] font-mono text-seve bg-seve/10 border border-seve/25 px-1.5 py-0.5 rounded-md truncate">
+              <div className="mt-0.5 flex items-center gap-1 text-[10px] font-mono text-seve bg-seve/10 border border-seve/25 px-1.5 py-0.5 rounded-md truncate">
                 <Truck className="w-2.5 h-2.5 shrink-0" />
                 <span className="truncate">
                   {product.store.transportDestinations.map((d) => d.destinationCity).slice(0, 2).join(', ')}
@@ -339,7 +376,7 @@ export function ProductCard({ product }: { product: Product }) {
             )}
           </div>
 
-          <div className="pt-1.5 border-t border-encre/10 space-y-0.5">
+          <div className="mt-auto pt-1 border-t border-encre/10 space-y-0.5">
             {/* Colors + Price side by side */}
             <div className="flex items-center justify-between gap-2">
               {colorVariants.length > 0 ? (
@@ -398,32 +435,59 @@ export function ProductCard({ product }: { product: Product }) {
         </div>
       </Link>
 
-      <div className="p-2 pt-0">
-        <button
-          type="button"
-          disabled={isOutOfStock || cartBusy}
-          aria-busy={cartBusy}
-          onClick={handleQuickAddToCart}
-          className={`mt-auto w-full inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-card text-[11px] font-display font-bold transition shadow-2xs ${
-            isOutOfStock
-              ? 'bg-encre/10 text-encre/40 cursor-not-allowed'
-              : addedFeedback
-              ? 'bg-seve text-brume'
-              : 'bg-nuit hover:bg-seve text-brume'
-          }`}
-        >
-          {addedFeedback ? (
-            <>
-              <Check className="w-3 h-3 text-safran" />
-              <span>Ajouté ✓</span>
-            </>
-          ) : (
-            <>
-              <ShoppingCart className="w-3 h-3 text-safran" />
-              <span>{cartBusy ? 'Ajout…' : isOutOfStock ? 'Épuisé' : 'Ajouter au panier'}</span>
-            </>
-          )}
-        </button>
+      <div className="p-1.5 pt-0 sm:p-2 sm:pt-0">
+        {hideCart ? (
+          <button
+            type="button"
+            disabled={chatBusy}
+            onClick={handleDiscussOffer}
+            className="mt-auto w-full inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-card text-[11px] font-display font-bold transition shadow-2xs bg-nuit hover:bg-seve text-safran hover:text-brume disabled:opacity-60"
+          >
+            <MessageSquare className="w-3 h-3" />
+            <span>{chatBusy ? 'Ouverture…' : 'Discuter'}</span>
+          </button>
+        ) : (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={isOutOfStock || cartBusy}
+              aria-busy={cartBusy}
+              onClick={handleQuickAddToCart}
+              className={`mt-auto flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-card text-[11px] font-display font-bold transition shadow-2xs ${
+                isOutOfStock
+                  ? 'bg-encre/10 text-encre/40 cursor-not-allowed'
+                  : addedFeedback
+                  ? 'bg-seve text-brume'
+                  : 'bg-nuit hover:bg-seve text-brume'
+              }`}
+            >
+              {addedFeedback ? (
+                <>
+                  <Check className="w-3 h-3 text-safran" />
+                  <span>Ajouté ✓</span>
+                </>
+              ) : (
+                <>
+                  <ShoppingCart className="w-3 h-3 text-safran" />
+                  <span>{cartBusy ? 'Ajout…' : isOutOfStock ? 'Épuisé' : 'Ajouter au panier'}</span>
+                </>
+              )}
+            </button>
+            {showDiscussButton && (
+              <button
+                type="button"
+                disabled={chatBusy}
+                onClick={handleDiscussOffer}
+                title="Discuter avec le prestataire"
+                aria-label="Discuter avec le prestataire"
+                className="inline-flex shrink-0 items-center justify-center gap-1 rounded-card bg-safran/20 hover:bg-safran/35 border border-safran/50 px-2 py-1.5 text-[11px] font-display font-bold text-nuit transition disabled:opacity-60"
+              >
+                <MessageSquare className="w-3 h-3 text-nuit" />
+                <span className="hidden sm:inline">{chatBusy ? '…' : 'Discuter'}</span>
+              </button>
+            )}
+          </div>
+        )}
         {cartError && (
           <p role="alert" className="mt-1 text-xs leading-4 text-wax">
             {cartError}

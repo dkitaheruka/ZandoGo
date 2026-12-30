@@ -84,16 +84,16 @@ export function CartPage() {
   const onlyDigital = items.length > 0 && items.every((item) => item.variant?.product?.productType === 'DIGITAL');
 
   return (
-    <div className="mx-auto max-w-5xl px-3 py-4 sm:px-6 sm:py-8">
-      <div className="flex items-center gap-2 text-xs font-semibold text-seve uppercase tracking-wider mb-1">
+    <div className="mx-auto max-w-5xl px-3 py-3 sm:px-6 sm:py-5">
+      <div className="flex items-center gap-2 text-[11px] font-semibold text-seve uppercase tracking-wider mb-0.5">
         <ShoppingCart className="w-4 h-4 text-seve" />
         <span>Panier d'Achats Sécurisé</span>
       </div>
 
-      <h1 className="font-display text-3xl font-bold text-nuit tracking-tight">Votre Panier</h1>
+      <h1 className="font-display text-2xl sm:text-3xl font-bold text-nuit tracking-tight">Votre Panier</h1>
 
       {error && (
-        <div className="mt-4 rounded-card bg-wax/10 border border-wax/25 p-3 text-xs text-wax flex items-center justify-between">
+        <div className="mt-3 rounded-card bg-wax/10 border border-wax/25 p-3 text-xs text-wax flex items-center justify-between">
           <span>{error}</span>
           <button onClick={loadCart} className="underline font-semibold">
             Réessayer
@@ -102,22 +102,22 @@ export function CartPage() {
       )}
 
       {items.length === 0 ? (
-        <div className="mt-8 py-20 text-center rounded-card border border-dashed border-encre/20 bg-white p-8">
-          <Package className="w-12 h-12 text-encre/25 mx-auto mb-3" />
+        <div className="mt-4 py-10 text-center rounded-card border border-dashed border-encre/20 bg-white p-5">
+          <Package className="w-10 h-10 text-encre/25 mx-auto mb-2" />
           <h3 className="text-base font-display font-semibold text-nuit">Votre panier est vide</h3>
           <p className="mt-1 text-xs text-encre/60">Découvrez nos produits physiques, guides PDF et services en RDC.</p>
           <Link
             to="/products"
-            className="mt-4 inline-flex items-center gap-2 px-5 py-2.5 rounded-card bg-seve text-brume font-display font-medium text-xs hover:bg-seve/90 shadow-xs transition"
+            className="mt-3 inline-flex items-center gap-2 px-5 py-2.5 rounded-card bg-seve text-brume font-display font-medium text-xs hover:bg-seve/90 shadow-xs transition"
           >
             <span>Parcourir les produits</span>
             <ArrowRight className="w-4 h-4" />
           </Link>
         </div>
       ) : (
-        <div className="mt-8 grid md:grid-cols-[1.5fr_1fr] gap-8 items-start">
+        <div className="mt-4 sm:mt-5 grid md:grid-cols-[1.5fr_1fr] gap-4 sm:gap-5 items-start">
           {/* Items list */}
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             {items.map((item) => {
               const isKm = item.variant?.product?.pricingUnit === 'KM';
               const attrs = item.variant?.attributes;
@@ -125,7 +125,7 @@ export function CartPage() {
               return (
                 <div
                   key={item.id}
-                  className="flex items-center gap-4 rounded-card border border-encre/10 bg-white p-4 shadow-xs"
+                  className="flex items-center gap-3 rounded-card border border-encre/10 bg-white p-3 shadow-xs"
                 >
                   <div className="h-20 w-20 bg-brume rounded-xl overflow-hidden shrink-0 flex items-center justify-center">
                     {item.variant?.product?.images[0] ? (
@@ -204,7 +204,7 @@ export function CartPage() {
           </div>
 
           {/* Order Summary Box */}
-          <div className="bg-white border border-encre/10 rounded-card p-6 shadow-xs space-y-4">
+          <div className="bg-white border border-encre/10 rounded-card p-4 shadow-xs space-y-3">
             <h3 className="font-display font-bold text-nuit text-sm pb-3 border-b border-encre/10 uppercase tracking-wider text-xs">
               Récapitulatif de la commande
             </h3>

@@ -113,8 +113,8 @@ export function LandingPage() {
     <div className="bg-brume text-encre">
       {/* Hero Section — Vert clair & léger */}
       <section className="bg-gradient-to-br from-[#ECF5F0] via-[#F3F8F5] to-[#E1EFE7] text-nuit relative overflow-hidden border-b border-seve/15">
-        <div className="mx-auto max-w-7xl px-3 py-3 sm:px-6 sm:py-6 lg:py-9">
-          <div className="grid items-center gap-3 sm:gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.95fr)] lg:gap-8">
+        <div className="mx-auto max-w-7xl px-2.5 py-2.5 sm:px-5 sm:py-4 lg:py-6">
+          <div className="grid items-center gap-2.5 sm:gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.95fr)] lg:gap-6">
             <div className="order-1 min-w-0 lg:order-1">
               <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-seve/20 bg-white/85 px-3 py-1 font-mono text-[10px] text-nuit shadow-xs sm:mb-3.5 sm:px-3.5 sm:text-xs">
                 <Globe className="w-3.5 h-3.5 text-seve" />
@@ -290,7 +290,7 @@ export function LandingPage() {
                       </span>
                     </Link>
 
-                    <div className="p-3.5 sm:p-4 space-y-3 bg-white">
+                    <div className="p-3 sm:p-3.5 space-y-2 bg-white">
                       <div className="flex items-center justify-between gap-2 text-[11px] text-encre/70">
                         <span className="font-semibold text-nuit flex items-center gap-1.5 truncate">
                           <span>{currentSlide.store?.storeName}</span>
@@ -303,14 +303,15 @@ export function LandingPage() {
                         </span>
                       </div>
 
-                      <div>
+                      <div className="min-w-0">
                         <Link
                           to={`/products/${currentSlide.id}`}
-                          className="font-display text-lg sm:text-xl font-bold text-nuit hover:text-seve transition-colors line-clamp-2"
+                          title={currentSlide.title}
+                          className="block truncate font-display text-base sm:text-lg font-bold text-nuit hover:text-seve transition-colors"
                         >
                           {currentSlide.title}
                         </Link>
-                        <p className="text-xs text-encre/70 mt-1 line-clamp-2 leading-relaxed">
+                        <p className="text-xs text-encre/70 mt-0.5 line-clamp-2 leading-snug">
                           {currentSlide.description}
                         </p>
                       </div>
@@ -407,9 +408,9 @@ export function LandingPage() {
       <section
         onMouseEnter={() => setFeaturedPaused(true)}
         onMouseLeave={() => setFeaturedPaused(false)}
-        className="order-1 mx-auto max-w-7xl border-b border-encre/10 px-3 py-4 sm:px-6 sm:py-6"
+        className="order-1 mx-auto max-w-7xl border-b border-encre/10 px-2.5 py-3 sm:px-5 sm:py-4"
       >
-        <div className="flex flex-wrap items-end justify-between gap-4 mb-4">
+        <div className="flex flex-wrap items-end justify-between gap-2.5 mb-2.5">
           <div>
             <div className="text-xs font-mono uppercase tracking-wider text-seve mb-1 font-semibold flex items-center gap-1.5">
               <Megaphone className="w-3.5 h-3.5 text-safran" />
@@ -462,11 +463,11 @@ export function LandingPage() {
         </div>
 
         {loadingOffers ? (
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-2.5">
             {[1, 2, 3, 4].map((idx) => (
               <div key={idx} className="bg-white rounded-card border border-encre/10 overflow-hidden animate-pulse">
                 <div className="aspect-[5/4] bg-encre/5" />
-                <div className="p-2 space-y-1.5">
+                <div className="p-2 space-y-1">
                   <div className="h-3 w-1/2 bg-encre/10 rounded" />
                   <div className="h-4 w-5/6 bg-encre/10 rounded" />
                   <div className="h-3 w-full bg-encre/5 rounded" />
@@ -475,12 +476,12 @@ export function LandingPage() {
             ))}
           </div>
         ) : visibleFeatured.length === 0 ? (
-          <div className="p-8 rounded-card bg-white border border-dashed border-encre/20 text-center text-xs text-encre/65">
+          <div className="p-6 rounded-card bg-white border border-dashed border-encre/20 text-center text-xs text-encre/65">
             Aucun produit actif dans le catalogue pour le moment. Publiez votre premier produit depuis l’Espace Vendeur Pro.
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-2.5">
               {visibleFeatured.map((item) => {
                 const priceUsd = Number(item.basePriceUsd);
                 const bulkPrice =
@@ -530,8 +531,8 @@ export function LandingPage() {
                       </div>
                     </div>
 
-                    <div className="p-2 flex flex-col flex-1 gap-1.5">
-                      <div>
+                    <div className="p-1.5 sm:p-2 flex flex-col flex-1 gap-1 min-w-0">
+                      <div className="min-w-0">
                         <div className="flex items-center justify-between gap-1 text-[10px] text-encre/60">
                           <div className="flex items-center gap-1 min-w-0">
                             <span className="font-medium text-encre/80 truncate">{item.store?.storeName}</span>
@@ -545,15 +546,18 @@ export function LandingPage() {
                               </span>
                             )}
                           </div>
-                          <span className="shrink-0 text-encre/50">{[item.store?.city, item.store?.province, item.store?.country].filter(Boolean).join(', ') || 'Localisation à confirmer'}</span>
+                          <span className="shrink-0 text-encre/50 truncate max-w-[45%]">{[item.store?.city, item.store?.province, item.store?.country].filter(Boolean).join(', ') || 'Localisation à confirmer'}</span>
                         </div>
 
-                        <h3 className="mt-0.5 font-bold text-encre text-xs line-clamp-2 leading-snug group-hover:text-seve transition-colors">
+                        <h3
+                          title={item.title}
+                          className="mt-0.5 truncate font-bold text-encre text-xs leading-snug group-hover:text-seve transition-colors"
+                        >
                           {item.title}
                         </h3>
                       </div>
 
-                      <div className="pt-1.5 border-t border-encre/10 space-y-0.5 mt-auto">
+                      <div className="pt-1 border-t border-encre/10 space-y-0.5 mt-auto">
                         <div className="flex items-center justify-between gap-2">
                           {colorVariants.length > 0 ? (
                             <div className="flex items-center gap-1 min-w-0">
@@ -624,15 +628,15 @@ export function LandingPage() {
         )}
       </section>
 
-      <section className="order-2 mx-auto hidden max-w-7xl border-b border-encre/10 px-4 py-5 sm:px-6 sm:py-6 lg:block">
-        <div className="text-xs font-mono uppercase tracking-wider text-seve mb-1 font-semibold">
+      <section className="order-2 mx-auto hidden max-w-7xl border-b border-encre/10 px-4 py-4 sm:px-5 lg:block">
+        <div className="text-xs font-mono uppercase tracking-wider text-seve mb-0.5 font-semibold">
           Place de Marché Sans Limites
         </div>
-        <h2 className="font-display text-xl sm:text-2xl font-bold text-nuit mb-4">
+        <h2 className="font-display text-xl sm:text-2xl font-bold text-nuit mb-2.5">
           Conçu pour tous les commerces, entreprises et acheteurs de la RDC
         </h2>
 
-        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           <Link
             to="/products?audience=WOMEN"
             className="p-4 rounded-card bg-white border border-encre/10 shadow-xs hover:border-seve/40 hover:-translate-y-0.5 transition block"

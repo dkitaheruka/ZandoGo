@@ -219,6 +219,28 @@ export class DisputesService {
       },
     });
 
+    for (const so of order.subOrders) {
+      await this.notifications.notifyStoreOperators(
+        so.storeId,
+        {
+          type: 'dispute.opened',
+          title: `Litige ouvert · ${order.orderNumber}`,
+          body: `Motif : ${dto.reasonCategory}. Consultez le dossier pour répondre rapidement.`,
+          data: { disputeId: dispute.id, orderId: dto.orderId, storeId: so.storeId },
+        },
+        user.id,
+      );
+    }
+    await this.notifications.notifyAdmins(
+      {
+        type: 'dispute.opened',
+        title: `Nouveau litige · ${order.orderNumber}`,
+        body: `Motif : ${dto.reasonCategory} (sévérité : ${dispute.severity}).`,
+        data: { disputeId: dispute.id, orderId: dto.orderId },
+      },
+      user.id,
+    );
+
     return this.hydrateEvidence(dispute);
   }
 
@@ -229,9 +251,43 @@ export class DisputesService {
       throw new BadRequestException('Ce litige est déjà résolu, la discussion est clôturée');
     }
 
-    return this.prisma.disputeMessage.create({
+    const msg = await this.prisma.disputeMessage.create({
       data: { disputeId, senderId: user.id, content: dto.content, attachmentUrl: dto.attachmentUrl },
     });
+
+    const preview = String(dto.content || 'Nouvelle pièce jointe').slice(0, 120);
+    if (dispute.order.customerId !== user.id) {
+      await this.notifications.notifyUser({
+        userId: dispute.order.customerId,
+        type: 'dispute.message',
+        title: `Réponse sur le litige · ${dispute.order.orderNumber}`,
+        body: preview,
+        data: { disputeId, orderId: dispute.orderId },
+      }).catch(() => {});
+    }
+    for (const so of dispute.order.subOrders) {
+      await this.notifications.notifyStoreOperators(
+        so.storeId,
+        {
+          type: 'dispute.message',
+          title: `Message litige · ${dispute.order.orderNumber}`,
+          body: preview,
+          data: { disputeId, orderId: dispute.orderId, storeId: so.storeId },
+        },
+        user.id,
+      );
+    }
+    await this.notifications.notifyAdmins(
+      {
+        type: 'dispute.message',
+        title: `Nouveau message litige · ${dispute.order.orderNumber}`,
+        body: preview,
+        data: { disputeId, orderId: dispute.orderId },
+      },
+      user.id,
+    );
+
+    return msg;
   }
 
   private async getDisputeForUser(user: AuthenticatedUser, disputeId: string) {

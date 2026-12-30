@@ -18,6 +18,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../common/audit/audit.service';
 import { LoginAttemptTracker } from '../../common/security-rules';
 import { AfricasTalkingSmsService } from '../realtime/africastalking-sms.service';
+import { OtpEmailService } from './otp-email.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { GoogleLoginDto } from './dto/google-login.dto';
@@ -50,6 +51,7 @@ export class AuthService {
     private readonly config: ConfigService,
     private readonly audit: AuditService,
     private readonly sms: AfricasTalkingSmsService,
+    private readonly otpEmail: OtpEmailService,
   ) {
     this.googleClient = new OAuth2Client(config.get<string>('GOOGLE_CLIENT_ID'));
   }
@@ -97,18 +99,28 @@ export class AuthService {
       include: { roles: true },
     });
 
-    const channel = phone ? 'SMS' : 'EMAIL';
-    const otpCode = await this.createVerificationCode(user.id, 'VERIFY_ACCOUNT', channel);
-    const verificationDelivery = phone
-      ? await this.sendOtpSms(phone, otpCode, 'VERIFY_ACCOUNT')
-      : { sent: false, status: 'EMAIL_DELIVERY_NOT_CONFIGURED' };
+    const initialChannel = phone ? 'SMS' : 'EMAIL';
+    const otpCode = await this.createVerificationCode(user.id, 'VERIFY_ACCOUNT', initialChannel);
+    const verificationDelivery = await this.deliverOtp({
+      phone,
+      email,
+      fullName: user.fullName,
+      code: otpCode,
+      purpose: 'VERIFY_ACCOUNT',
+    });
 
     await this.audit.log({
       actorUserId: user.id,
       action: 'user.register',
       entityType: 'User',
       entityId: user.id,
-      afterState: { email: user.email, phone: user.phone },
+      afterState: {
+        email: user.email,
+        phone: user.phone,
+        otpChannel: verificationDelivery.channel,
+        otpSent: verificationDelivery.sent,
+        otpStatus: verificationDelivery.status,
+      },
       ipAddress: ip,
     });
 
@@ -116,10 +128,7 @@ export class AuthService {
     return {
       ...tokens,
       verificationPending: true,
-      verificationDelivery: {
-        channel,
-        ...verificationDelivery,
-      },
+      verificationDelivery,
       ...(this.isDevPreviewAllowed() ? { devOtpPreview: otpCode } : {}),
     };
   }
@@ -373,12 +382,89 @@ export class AuthService {
     return { sent: result.sent, status: result.status };
   }
 
+  private hasSmsKeyConfigured(): boolean {
+    return Boolean((this.config.get<string>('AFRICASTALKING_API_KEY') || '').trim());
+  }
+
+  private isAnyOtpChannelConfigured(): boolean {
+    return this.hasSmsKeyConfigured() || this.otpEmail.isConfigured();
+  }
+
+  private async deliverOtp(params: {
+    phone?: string | null;
+    email?: string | null;
+    fullName?: string | null;
+    code: string;
+    purpose: 'VERIFY_ACCOUNT' | 'RESET_PASSWORD';
+  }): Promise<{
+    sent: boolean;
+    channel: 'SMS' | 'EMAIL' | 'NONE';
+    status: string;
+    provider?: string;
+    message: string;
+  }> {
+    let lastStatus = 'NO_CHANNEL_AVAILABLE';
+
+    if (params.phone) {
+      const smsRes = await this.sendOtpSms(params.phone, params.code, params.purpose);
+      if (smsRes.sent) {
+        return {
+          sent: true,
+          channel: 'SMS',
+          status: smsRes.status,
+          provider: 'AFRICASTALKING',
+          message: 'Un code OTP à 6 chiffres a été envoyé par SMS et reste valable 15 minutes.',
+        };
+      }
+      lastStatus = smsRes.status;
+    }
+
+    if (params.email) {
+      const emailRes = await this.otpEmail.sendOtpEmail({
+        to: params.email,
+        code: params.code,
+        purpose: params.purpose,
+        fullName: params.fullName,
+      });
+      if (emailRes.sent) {
+        return {
+          sent: true,
+          channel: 'EMAIL',
+          status: emailRes.status,
+          provider: emailRes.provider,
+          message:
+            'Un code OTP à 6 chiffres a été envoyé à votre adresse e-mail (pensez aussi à vérifier les spams).',
+        };
+      }
+      if (lastStatus === 'NO_CHANNEL_AVAILABLE' || emailRes.status !== 'EMAIL_DELIVERY_NOT_CONFIGURED') {
+        lastStatus = emailRes.status;
+      }
+    }
+
+    const noProviderActive =
+      (!params.phone || !this.hasSmsKeyConfigured()) &&
+      (!params.email || !this.otpEmail.isConfigured());
+
+    return {
+      sent: false,
+      channel: 'NONE',
+      status: noProviderActive ? 'NO_CHANNEL_AVAILABLE' : lastStatus,
+      message: noProviderActive
+        ? 'L’envoi automatique du code OTP (SMS / e-mail) n’est pas encore activé sur la plateforme. Vous pouvez continuer à utiliser votre compte et le vérifier ultérieurement.'
+        : 'Le code OTP n’a pas pu être transmis (service SMS / e-mail indisponible ou refusé). Vérifiez vos coordonnées puis réessayez.',
+    };
+  }
+
   async forgotPassword(dto: ForgotPasswordDto, ip?: string) {
+    const deliveryAvailable = this.isAnyOtpChannelConfigured();
     const user = await this.findUserByIdentifier(dto);
     if (!user) {
       return {
-        sent: true,
-        message: PASSWORD_RESET_REQUEST_MESSAGE,
+        sent: deliveryAvailable,
+        deliveryAvailable,
+        message: deliveryAvailable
+          ? PASSWORD_RESET_REQUEST_MESSAGE
+          : 'L’envoi automatique des codes par SMS et e-mail n’est pas encore activé sur la plateforme. Contactez le support ZandoGo pour réinitialiser votre mot de passe.',
       };
     }
 
@@ -387,21 +473,29 @@ export class AuthService {
       'RESET_PASSWORD',
       user.phone ? 'SMS' : 'EMAIL',
     );
-    if (user.phone) {
-      await this.sendOtpSms(user.phone, code, 'RESET_PASSWORD');
-    }
+    const delivery = await this.deliverOtp({
+      phone: user.phone,
+      email: user.email,
+      fullName: user.fullName,
+      code,
+      purpose: 'RESET_PASSWORD',
+    });
 
     await this.audit.log({
       actorUserId: user.id,
       action: 'user.password_reset_requested',
       entityType: 'User',
       entityId: user.id,
+      afterState: { channel: delivery.channel, sent: delivery.sent, status: delivery.status },
       ipAddress: ip,
     });
 
     return {
-      sent: true,
-      message: PASSWORD_RESET_REQUEST_MESSAGE,
+      sent: delivery.sent,
+      deliveryAvailable,
+      message: deliveryAvailable
+        ? PASSWORD_RESET_REQUEST_MESSAGE
+        : 'L’envoi automatique des codes par SMS et e-mail n’est pas encore activé sur la plateforme. Contactez le support ZandoGo pour réinitialiser votre mot de passe.',
       ...(this.isDevPreviewAllowed() ? { devOtpPreview: code } : {}),
     };
   }
@@ -515,16 +609,19 @@ export class AuthService {
       'VERIFY_ACCOUNT',
       user.phone ? 'SMS' : 'EMAIL',
     );
-    const delivery = user.phone
-      ? await this.sendOtpSms(user.phone, code, 'VERIFY_ACCOUNT')
-      : { sent: false, status: 'EMAIL_DELIVERY_NOT_CONFIGURED' };
+    const delivery = await this.deliverOtp({
+      phone: user.phone,
+      email: user.email,
+      fullName: user.fullName,
+      code,
+      purpose: 'VERIFY_ACCOUNT',
+    });
 
     return {
       sent: delivery.sent,
+      channel: delivery.channel,
       deliveryStatus: delivery.status,
-      message: delivery.sent
-        ? 'Un nouveau code OTP a été accepté par le fournisseur SMS et reste valable 15 minutes.'
-        : 'Le code a été créé, mais aucun SMS n’a été accepté. Vérifiez le numéro et réessayez.',
+      message: delivery.message,
       ...(this.isDevPreviewAllowed() ? { devOtpPreview: code } : {}),
     };
   }
@@ -542,7 +639,7 @@ export class AuthService {
       { sub: userId, type: 'refresh' },
       {
         secret: this.config.get<string>('JWT_REFRESH_SECRET'),
-        expiresIn: expirationSeconds(this.config.get<string>('JWT_REFRESH_EXPIRES_IN'), '7d'),
+        expiresIn: expirationSeconds(this.config.get<string>('JWT_REFRESH_EXPIRES_IN'), '365d'),
       },
     );
 

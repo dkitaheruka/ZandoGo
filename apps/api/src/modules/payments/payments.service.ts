@@ -200,6 +200,31 @@ export class PaymentsService {
         })
         .catch(() => {});
 
+      const codSubOrders = await this.prisma.orderSubOrder
+        .findMany({ where: { orderId: order.id }, select: { storeId: true, store: { select: { storeName: true } } } })
+        .catch(() => []);
+      for (const so of codSubOrders) {
+        await this.notifications.notifyStoreOperators(
+          so.storeId,
+          {
+            type: 'order.cash_confirmed',
+            title: `Commande à préparer (Cash) · ${order.orderNumber}`,
+            body: `${so.store.storeName} : paiement à la livraison (${amountLabel}).`,
+            data: { orderId: order.id, orderNumber: order.orderNumber, storeId: so.storeId },
+          },
+          user.id,
+        );
+      }
+      await this.notifications.notifyAdmins(
+        {
+          type: 'order.cash_confirmed',
+          title: `Commande Cash confirmée · ${order.orderNumber}`,
+          body: `Montant : ${amountLabel}.`,
+          data: { orderId: order.id, orderNumber: order.orderNumber },
+        },
+        user.id,
+      );
+
       if (order.customer?.phone) {
         const smsFallback = `Commande ${order.orderNumber} (${amountLabel}) confirmée. Paiement en espèces à la livraison.`;
         const smsResult = await this.assistant.sendContextualSms({
@@ -963,6 +988,28 @@ export class PaymentsService {
           data: { orderId: paidOrder.id, orderNumber: paidOrder.orderNumber, paymentRef },
         })
         .catch(() => {});
+
+      for (const so of paidOrder.subOrders) {
+        await this.notifications.notifyStoreOperators(
+          so.storeId,
+          {
+            type: 'order.paid',
+            title: `Paiement reçu · ${paidOrder.orderNumber}`,
+            body: `${so.store.storeName} : commande payée (${amountLabel}, réf ${paymentRef}).`,
+            data: { orderId: paidOrder.id, orderNumber: paidOrder.orderNumber, paymentRef, storeId: so.storeId },
+          },
+          paidOrder.customerId,
+        );
+      }
+      await this.notifications.notifyAdmins(
+        {
+          type: 'order.paid',
+          title: `Paiement validé · ${paidOrder.orderNumber}`,
+          body: `${amountLabel} via ${operatorLabel} (réf ${paymentRef}) — ${storeNames}.`,
+          data: { orderId: paidOrder.id, orderNumber: paidOrder.orderNumber, paymentRef },
+        },
+        paidOrder.customerId,
+      );
 
       if (paidOrder.customer?.phone) {
         const smsFallback = allDigital

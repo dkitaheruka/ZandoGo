@@ -1,4 +1,4 @@
-import { Injectable, UseGuards } from '@nestjs/common';
+import { Injectable, Logger, UseGuards } from '@nestjs/common';
 import {
   OnGatewayConnection,
   SubscribeMessage,
@@ -6,11 +6,11 @@ import {
   WebSocketServer,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
-import { Prisma } from '@prisma/client';
+import { Prisma, RoleName } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { WsJwtGuard } from '../../common/realtime/ws-jwt.guard';
 
-interface PushNotificationParams {
+export interface PushNotificationParams {
   userId: string;
   type: string;
   title: string;
@@ -19,9 +19,13 @@ interface PushNotificationParams {
   data?: Prisma.InputJsonObject;
 }
 
+export type BroadcastNotificationParams = Omit<PushNotificationParams, 'userId'>;
+
 @Injectable()
 @WebSocketGateway({ namespace: '/notifications' })
 export class NotificationsGateway implements OnGatewayConnection {
+  private readonly logger = new Logger(NotificationsGateway.name);
+
   @WebSocketServer()
   private server: Server;
 
@@ -57,9 +61,10 @@ export class NotificationsGateway implements OnGatewayConnection {
 
   /**
    * Point d'entrée unique utilisé par TOUS les autres modules (vendors,
-   * kyc, disputes, delivery...) pour notifier un utilisateur. Centralise
-   * la double écriture : persistance en base (pour l'historique et le
-   * cas où l'utilisateur est hors-ligne) + diffusion temps réel immédiate.
+   * kyc, disputes, delivery, orders, negotiations, wallets, ads, chat...)
+   * pour notifier un utilisateur. Centralise la double écriture :
+   * persistance en base (historique + rattrapage hors-ligne) + diffusion
+   * temps réel immédiate (déclenche l'alarme sonore & la bannière).
    */
   async notifyUser(params: PushNotificationParams) {
     const notification = await this.prisma.notification.create({
@@ -72,8 +77,92 @@ export class NotificationsGateway implements OnGatewayConnection {
       },
     });
 
-    this.server.to(`user:${params.userId}`).emit('notification:new', notification);
+    this.server?.to(`user:${params.userId}`).emit('notification:new', notification);
 
     return notification;
+  }
+
+  /** Envoie une notification à plusieurs utilisateurs sans jamais bloquer le flux métier. */
+  async notifyUsers(
+    userIds: (string | null | undefined)[],
+    params: BroadcastNotificationParams,
+    excludeUserId?: string,
+  ) {
+    const uniqueIds = Array.from(
+      new Set(userIds.filter((id): id is string => Boolean(id && id !== excludeUserId))),
+    );
+    if (uniqueIds.length === 0) return;
+    const results = await Promise.allSettled(
+      uniqueIds.map((userId) => this.notifyUser({ ...params, userId })),
+    );
+    for (const r of results) {
+      if (r.status === 'rejected') {
+        this.logger.warn(`Échec notification opérateur (${params.type}): ${String(r.reason)}`);
+      }
+    }
+  }
+
+  /** Notifie tous les administrateurs et super-administrateurs actifs. */
+  async notifyAdmins(params: BroadcastNotificationParams, excludeUserId?: string) {
+    try {
+      const roles = await this.prisma.userRole.findMany({
+        where: { role: { in: [RoleName.ADMIN, RoleName.SUPER_ADMIN] } },
+        select: { userId: true },
+      });
+      await this.notifyUsers(
+        roles.map((r) => r.userId),
+        params,
+        excludeUserId,
+      );
+    } catch (err) {
+      this.logger.warn(`Échec notification admins (${params.type}): ${String(err)}`);
+    }
+  }
+
+  /** Notifie le propriétaire d'une boutique et tous les membres VENDOR_STAFF rattachés. */
+  async notifyStoreOperators(
+    storeId: string,
+    params: BroadcastNotificationParams,
+    excludeUserId?: string,
+  ) {
+    try {
+      const [store, staffRoles] = await Promise.all([
+        this.prisma.vendorStore.findUnique({
+          where: { id: storeId },
+          select: { ownerId: true },
+        }),
+        this.prisma.userRole.findMany({
+          where: { role: RoleName.VENDOR_STAFF, scopeId: storeId },
+          select: { userId: true },
+        }),
+      ]);
+      await this.notifyUsers(
+        [store?.ownerId, ...staffRoles.map((r) => r.userId)],
+        params,
+        excludeUserId,
+      );
+    } catch (err) {
+      this.logger.warn(`Échec notification boutique ${storeId} (${params.type}): ${String(err)}`);
+    }
+  }
+
+  /** Notifie les livreurs disponibles du pool plateforme (course disponible). */
+  async notifyAvailableDeliveryAgents(
+    params: BroadcastNotificationParams,
+    excludeUserId?: string,
+  ) {
+    try {
+      const agents = await this.prisma.deliveryAgent.findMany({
+        where: { affiliation: 'PLATFORM_POOL', status: 'AVAILABLE' },
+        select: { userId: true },
+      });
+      await this.notifyUsers(
+        agents.map((a) => a.userId),
+        params,
+        excludeUserId,
+      );
+    } catch (err) {
+      this.logger.warn(`Échec notification livreurs (${params.type}): ${String(err)}`);
+    }
   }
 }

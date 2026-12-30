@@ -5,6 +5,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../common/audit/audit.service';
 import { MaishaPayService } from '../payments/maishapay.service';
 import { StripeService } from '../payments/stripe.service';
+import { NotificationsGateway } from '../realtime/notifications.gateway';
 import { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { CreateCampaignDto } from './dto/create-campaign.dto';
 import { PayCampaignDto } from './dto/pay-campaign.dto';
@@ -21,6 +22,7 @@ export class AdsService {
     private readonly config: ConfigService,
     private readonly maishapay: MaishaPayService,
     private readonly stripe: StripeService,
+    private readonly notifications: NotificationsGateway,
   ) {}
 
   /**
@@ -81,6 +83,16 @@ export class AdsService {
       entityId: campaign.id,
       afterState: { type: dto.type, budgetAmount: dto.budgetAmount },
     });
+
+    await this.notifications.notifyAdmins(
+      {
+        type: 'ad_campaign.created',
+        title: `Nouvelle campagne publicitaire`,
+        body: `Type : ${dto.type} · Budget : ${String(dto.budgetAmount)} ${dto.currency}.`,
+        data: { campaignId: campaign.id, advertiserId: user.id },
+      },
+      user.id,
+    );
 
     return campaign;
   }
@@ -220,6 +232,20 @@ export class AdsService {
       entityType: 'AdCampaign',
       entityId: campaignId,
       afterState: { providerReference },
+    });
+
+    await this.notifications.notifyUser({
+      userId: campaign.advertiserId,
+      type: 'ad_campaign.activated',
+      title: `Campagne publicitaire activée`,
+      body: `Votre campagne (${String(campaign.budgetAmount)} ${campaign.currency}) est maintenant active.`,
+      data: { campaignId, providerReference },
+    }).catch(() => {});
+    await this.notifications.notifyAdmins({
+      type: 'ad_campaign.activated',
+      title: `Campagne publicitaire payée & activée`,
+      body: `Budget : ${String(campaign.budgetAmount)} ${campaign.currency} (réf ${providerReference}).`,
+      data: { campaignId, providerReference },
     });
   }
 

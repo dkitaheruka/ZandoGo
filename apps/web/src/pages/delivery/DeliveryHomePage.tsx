@@ -3,6 +3,10 @@ import { Link } from 'react-router-dom';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth-context';
 import { DeliveryCard } from '../../components/DeliveryCard';
+import {
+  flushDeliveryProofQueue,
+  listQueuedDeliveryProofs,
+} from '../../lib/offline-delivery-queue';
 import type { AgentProfile, DeliveryAgentWallet, DeliveryJob } from '../../lib/types';
 
 const POLL_INTERVAL_MS = 15_000;
@@ -128,6 +132,8 @@ function Dashboard({ profile, onProfileChanged }: { profile: AgentProfile; onPro
   const [wallet, setWallet] = useState<DeliveryAgentWallet | null>(null);
   const [walletPage, setWalletPage] = useState(1);
   const [walletError, setWalletError] = useState<string | null>(null);
+  const [offlinePendingCount, setOfflinePendingCount] = useState(() => listQueuedDeliveryProofs().length);
+  const [syncBanner, setSyncBanner] = useState<string | null>(null);
 
   const loadJobs = useCallback(() => {
     api
@@ -157,12 +163,27 @@ function Dashboard({ profile, onProfileChanged }: { profile: AgentProfile; onPro
   useEffect(() => {
     loadJobs();
     loadWallet();
+    const runFlush = () => {
+      void flushDeliveryProofQueue().then(({ synced, remaining }) => {
+        setOfflinePendingCount(remaining);
+        if (synced > 0) {
+          setSyncBanner(`${synced} preuve${synced > 1 ? 's' : ''} hors-ligne synchronisée${synced > 1 ? 's' : ''}.`);
+          loadJobs();
+          loadWallet();
+        }
+      });
+    };
+    runFlush();
+    window.addEventListener('online', runFlush);
     const timer = window.setInterval(() => {
       loadJobs();
       loadWallet();
       onProfileChanged();
     }, POLL_INTERVAL_MS);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.removeEventListener('online', runFlush);
+      window.clearInterval(timer);
+    };
   }, [loadJobs, loadWallet, onProfileChanged]);
 
   // Un livreur disponible doit être localisable, sinon l'assignation
@@ -226,6 +247,11 @@ function Dashboard({ profile, onProfileChanged }: { profile: AgentProfile; onPro
       </div>
 
       {geoError && <p className="mt-3 text-sm text-wax">{geoError}</p>}
+      {(offlinePendingCount > 0 || syncBanner) && (
+        <div className="mt-3 rounded-card border border-safran/40 bg-safran/15 px-3.5 py-2 text-xs text-nuit">
+          {syncBanner || `${offlinePendingCount} preuve(s) de livraison en attente de réseau — envoi automatique dès reconnexion.`}
+        </div>
+      )}
 
       <section className="mt-6 rounded-card border border-encre/10 bg-white p-5 shadow-xs">
         <div className="flex flex-wrap items-end justify-between gap-3">

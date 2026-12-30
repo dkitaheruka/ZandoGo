@@ -5,6 +5,7 @@ import { registerSW } from 'virtual:pwa-register';
 import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthProvider } from './lib/auth-context';
+import { NotificationsProvider } from './lib/notification-alerts';
 import { PresenceProvider } from './lib/presence-context';
 import { StoreProvider } from './lib/store-context';
 import './index.css';
@@ -40,11 +41,13 @@ if (rootEl) {
       <ErrorBoundary>
         <BrowserRouter>
           <AuthProvider>
-            <PresenceProvider>
-              <StoreProvider>
-                <App />
-              </StoreProvider>
-            </PresenceProvider>
+            <NotificationsProvider>
+              <PresenceProvider>
+                <StoreProvider>
+                  <App />
+                </StoreProvider>
+              </PresenceProvider>
+            </NotificationsProvider>
           </AuthProvider>
         </BrowserRouter>
       </ErrorBoundary>

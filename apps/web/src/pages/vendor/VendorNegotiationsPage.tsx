@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { VendorLayout } from '../../components/vendor/VendorLayout';
 import { api } from '../../lib/api';
+import { formatExactUsd, parseExactUsdInput } from '../../lib/money';
 import type { NegotiationOffer } from '../../lib/types';
 
 export function VendorNegotiationsPage() {
@@ -36,48 +37,65 @@ export function VendorNegotiationsPage() {
   }, []);
 
   async function handleAcceptDirect(neg: NegotiationOffer) {
+    const parsed = parseExactUsdInput(neg.requestedPriceUsd, {
+      min: 0.01,
+      fieldLabel: 'Le prix demandé',
+    });
+    if (!parsed.ok) {
+      setNotice(parsed.error);
+      return;
+    }
     setBusyId(neg.id);
     try {
       await api.patch(`/negotiations/${neg.id}`, {
-        agreedPriceUsd: neg.requestedPriceUsd,
+        agreedPriceUsd: parsed.value,
         status: 'ACCEPTED_BY_VENDOR',
       });
       setNegotiations((prev) =>
         prev.map((n) =>
           n.id === neg.id
-            ? { ...n, agreedPriceUsd: neg.requestedPriceUsd, status: 'ACCEPTED_BY_VENDOR' }
+            ? { ...n, agreedPriceUsd: parsed.value, status: 'ACCEPTED_BY_VENDOR' }
             : n,
         ),
       );
-      setNotice(`Prix de $${neg.requestedPriceUsd}/unité accepté pour ${neg.buyerName}.`);
+      setNotice(`Prix exact de $${formatExactUsd(parsed.raw)}/unité accepté pour ${neg.buyerName}.`);
       setTimeout(() => setNotice(null), 4000);
-    } catch {
-      setNotice('Erreur lors de la validation.');
+    } catch (err: any) {
+      const apiMsg = err?.response?.data?.message;
+      setNotice(Array.isArray(apiMsg) ? apiMsg.join(' ') : apiMsg || 'Erreur lors de la validation.');
     } finally {
       setBusyId(null);
     }
   }
 
   async function handleSetAgreedPrice(neg: NegotiationOffer) {
-    if (!proposedPrice || proposedPrice <= 0) return;
+    const parsed = parseExactUsdInput(proposedPrice, {
+      min: 0.01,
+      fieldLabel: 'Le prix convenu',
+    });
+    if (!parsed.ok) {
+      setNotice(parsed.error);
+      return;
+    }
     setBusyId(neg.id);
     try {
       await api.patch(`/negotiations/${neg.id}`, {
-        agreedPriceUsd: proposedPrice,
+        agreedPriceUsd: parsed.value,
         status: 'ACCEPTED_BY_VENDOR',
       });
       setNegotiations((prev) =>
         prev.map((n) =>
           n.id === neg.id
-            ? { ...n, agreedPriceUsd: proposedPrice, status: 'ACCEPTED_BY_VENDOR' }
+            ? { ...n, agreedPriceUsd: parsed.value, status: 'ACCEPTED_BY_VENDOR' }
             : n,
         ),
       );
       setEditingId(null);
-      setNotice(`Offre sur mesure de $${proposedPrice}/unité validée pour ${neg.buyerName}.`);
+      setNotice(`Offre exacte de $${formatExactUsd(parsed.raw)}/unité validée pour ${neg.buyerName}.`);
       setTimeout(() => setNotice(null), 4000);
-    } catch {
-      setNotice('Erreur lors de la validation du prix.');
+    } catch (err: any) {
+      const apiMsg = err?.response?.data?.message;
+      setNotice(Array.isArray(apiMsg) ? apiMsg.join(' ') : apiMsg || 'Erreur lors de la validation du prix.');
     } finally {
       setBusyId(null);
     }
@@ -215,13 +233,13 @@ export function VendorNegotiationsPage() {
                       <div>
                         <span className="block text-[11px] text-encre/50 font-mono">Prix proposé client</span>
                         <span className="font-bold text-seve font-display text-sm tabular-nums">
-                          ${neg.requestedPriceUsd.toFixed(2)}
+                          ${formatExactUsd(neg.requestedPriceUsd)}
                         </span>
                       </div>
                       <div>
                         <span className="block text-[11px] text-encre/50 font-mono">Prix convenu final</span>
                         <span className="font-bold text-nuit font-display text-sm tabular-nums">
-                          {neg.agreedPriceUsd ? `$${neg.agreedPriceUsd.toFixed(2)}` : 'Non fixé'}
+                          {neg.agreedPriceUsd ? `$${formatExactUsd(neg.agreedPriceUsd)}` : 'Non fixé'}
                         </span>
                       </div>
                     </div>
@@ -259,10 +277,11 @@ export function VendorNegotiationsPage() {
                           <span className="text-xs font-semibold text-nuit">Prix convenu ($) :</span>
                           <input
                             type="number"
-                            step="0.5"
+                            step="0.01"
+                            min="0.01"
                             value={proposedPrice}
                             onChange={(e) => setProposedPrice(Number(e.target.value))}
-                            className="w-20 px-2 py-1 text-xs border border-encre/20 rounded-card font-display font-bold text-nuit bg-white"
+                            className="w-24 px-2 py-1 text-xs border border-encre/20 rounded-card font-display font-bold text-nuit bg-white"
                           />
                           <button
                             type="button"

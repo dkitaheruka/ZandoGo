@@ -139,7 +139,7 @@ export function ProfilePage() {
   const wishlistedProducts = products.filter((p) => wishlistIds.includes(p.id));
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5 px-3 py-4 sm:space-y-8 sm:px-6 sm:py-8">
+    <div className="mx-auto max-w-5xl space-y-3.5 px-3 py-3 sm:space-y-5 sm:px-6 sm:py-5">
       {/* Header Profile Card */}
       <div className="rounded-card bg-nuit text-brume p-6 md:p-8 flex flex-wrap items-center justify-between gap-6 border border-white/10">
         <div className="flex items-center gap-4">
@@ -230,16 +230,29 @@ export function ProfilePage() {
             </button>
             <button
               type="button"
+              disabled={otpBusy}
               onClick={async () => {
-                const { data } = await api.post<{
-                  message?: string;
-                  devOtpPreview?: string;
-                  sent?: boolean;
-                }>('/auth/resend-otp');
-                if (data?.devOtpPreview) setOtpPreview(data.devOtpPreview);
-                setNotice(data?.message || 'Code OTP renvoyé.');
+                setOtpBusy(true);
+                try {
+                  const { data } = await api.post<{
+                    message?: string;
+                    devOtpPreview?: string;
+                    sent?: boolean;
+                  }>('/auth/resend-otp');
+                  if (data?.devOtpPreview) setOtpPreview(data.devOtpPreview);
+                  setNotice(
+                    data?.message ||
+                      (data?.sent
+                        ? 'Code OTP envoyé.'
+                        : 'Aucun service SMS ou e-mail n’est actif actuellement pour envoyer le code.'),
+                  );
+                } catch {
+                  setNotice('Impossible de demander un code OTP pour le moment.');
+                } finally {
+                  setOtpBusy(false);
+                }
               }}
-              className="px-3 py-1.5 rounded-card border border-encre/20 bg-white font-semibold text-nuit hover:border-seve"
+              className="px-3 py-1.5 rounded-card border border-encre/20 bg-white font-semibold text-nuit hover:border-seve disabled:opacity-50"
             >
               Renvoyer un code
             </button>

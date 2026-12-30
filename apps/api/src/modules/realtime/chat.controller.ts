@@ -122,7 +122,7 @@ export class ChatController {
       autoTranslate: body.autoTranslate,
       preferredModel: body.preferredModel,
     });
-    this.gateway.emitMessage(id, msg);
+    this.gateway.emitMessage(id, msg, user.id, body.content || 'Nouvelle pièce jointe');
     return msg;
   }
 
@@ -133,7 +133,12 @@ export class ChatController {
     @Body() body: ShareLocationDto,
   ) {
     const result = await this.chat.shareLocation(user, id, body);
-    this.gateway.emitMessage(id, result.message);
+    this.gateway.emitMessage(
+      id,
+      result.message,
+      user.id,
+      body.label ? `Position partagée : ${body.label}` : 'Position GPS partagée',
+    );
     return result;
   }
 
@@ -144,7 +149,12 @@ export class ChatController {
     @Body() body: DeliveryOfferDto,
   ) {
     const result = await this.chat.sendDeliveryOffer(user, id, body);
-    this.gateway.emitMessage(id, result.message);
+    this.gateway.emitMessage(
+      id,
+      result.message,
+      user.id,
+      `Offre livraison (${body.action}) : $${body.feeUsd}`,
+    );
     return result;
   }
 

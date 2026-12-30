@@ -2,6 +2,10 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { RoleName } from '@prisma/client';
 import { normalizeAiLanguage } from '../../common/commerce-rules';
 import { haversineDistanceKm } from '../../common/geo/haversine';
+import {
+  getStoreDeliveryConfigKey,
+  parseStoreDeliveryConfig,
+} from '../vendors/store-delivery-config.helper';
 import { isSafeChatAttachmentUrl } from '../../common/security-rules';
 import { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { AssistantService } from '../assistant/assistant.service';
@@ -66,11 +70,26 @@ export class ChatService {
     if (dto.orderId && dto.type === 'CUSTOMER_DELIVERY') {
       const assigned = await this.prisma.delivery.findFirst({
         where: { subOrder: { orderId: dto.orderId }, agentId: { not: null } },
-        include: { agent: true },
+        include: {
+          agent: true,
+          subOrder: { include: { order: { select: { customerId: true } } } },
+        },
       });
       if (assigned?.agent?.userId && assigned.agent.userId !== user.id) {
         return assigned.agent.userId;
       }
+      if (
+        assigned?.agent?.userId === user.id &&
+        assigned.subOrder?.order?.customerId &&
+        assigned.subOrder.order.customerId !== user.id
+      ) {
+        return assigned.subOrder.order.customerId;
+      }
+      const activeAgent = await this.prisma.deliveryAgent.findFirst({
+        where: { userId: { not: user.id }, status: { in: ['AVAILABLE', 'BUSY'] } },
+        orderBy: { id: 'asc' },
+      });
+      if (activeAgent) return activeAgent.userId;
       const anyAgent = await this.prisma.deliveryAgent.findFirst({
         where: { userId: { not: user.id } },
         orderBy: { id: 'asc' },
@@ -326,6 +345,29 @@ export class ChatService {
     }
     if (order.status !== 'PENDING_PAYMENT') {
       throw new BadRequestException('Après paiement, utilisez le suivi de la commande pour approuver un supplément.');
+    }
+
+    const storeIds = Array.from(new Set(order.subOrders.map((so) => so.storeId)));
+    if (storeIds.length > 0) {
+      const cfgRows = await this.prisma.platformSetting.findMany({
+        where: { key: { in: storeIds.map(getStoreDeliveryConfigKey) } },
+        select: { key: true, value: true },
+      });
+      const cfgMap = new Map(
+        cfgRows.map((row) => [
+          row.key.slice('store_delivery_config:'.length),
+          parseStoreDeliveryConfig(row.value),
+        ]),
+      );
+      const allNonNegotiable = storeIds.every((sid) => {
+        const cfg = cfgMap.get(sid);
+        return cfg && cfg.fixedFeeUsd !== null && !cfg.negotiableWithClient;
+      });
+      if (allNonNegotiable) {
+        throw new BadRequestException(
+          'La boutique a défini un tarif de livraison fixe non négociable.',
+        );
+      }
     }
 
     const metadata = (conv.metadata as Record<string, unknown> | null) || {};

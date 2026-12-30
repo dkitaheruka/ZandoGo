@@ -6483,13 +6483,43 @@ self.addEventListener('activate', (event) => {
   };
 }
 
-export default defineConfig(({ command, mode }) => {
+async function isLocalApiReachable(targetUrl: string): Promise<boolean> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 350);
+    await fetch(`${targetUrl.replace(/\/+$/, '')}/api/categories`, {
+      method: 'HEAD',
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export default defineConfig(async ({ command, mode }) => {
   const configDir = dirname(fileURLToPath(import.meta.url));
   const envDir = command === 'serve' ? resolve(configDir, '../..') : configDir;
   const env = loadEnv(mode, envDir, '');
+  const rawApiUrl = (env.VITE_API_URL || '').trim();
+  const proxyTarget = (env.VITE_API_PROXY_TARGET || 'http://localhost:3001').trim();
+  const isRemoteApiUrl = /^https?:\/\//i.test(rawApiUrl) && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(rawApiUrl);
+  const useRealApi =
+    isRemoteApiUrl ||
+    (Boolean(rawApiUrl) &&
+      (command !== 'serve' || (await isLocalApiReachable(proxyTarget))));
+  const useMockApi = command === 'serve' && !useRealApi;
 
   return {
   envDir,
+  ...(useMockApi
+    ? {
+        define: {
+          'import.meta.env.VITE_API_URL': 'undefined',
+        },
+      }
+    : {}),
   resolve: {
     dedupe: [
       'react',
@@ -6520,7 +6550,7 @@ export default defineConfig(({ command, mode }) => {
   plugins: [
     tailwindcss(),
     react(),
-    ...(!env.VITE_API_URL ? [mockApiPlugin()] : []),
+    ...(useMockApi ? [mockApiPlugin()] : []),
     devManifestPlugin(),
     VitePWA({
       registerType: 'autoUpdate',
@@ -6573,17 +6603,22 @@ export default defineConfig(({ command, mode }) => {
     host: '0.0.0.0',
     port: 3000,
     strictPort: true,
-    proxy: {
-      '/api': {
-        target: env.VITE_API_PROXY_TARGET || 'http://localhost:3001',
-        changeOrigin: true,
-      },
-      '/socket.io': {
-        target: env.VITE_API_PROXY_TARGET || 'http://localhost:3001',
-        changeOrigin: true,
-        ws: true,
-      },
-    },
+    allowedHosts: true,
+    ...(useRealApi && !isRemoteApiUrl
+      ? {
+          proxy: {
+            '/api': {
+              target: proxyTarget,
+              changeOrigin: true,
+            },
+            '/socket.io': {
+              target: proxyTarget,
+              changeOrigin: true,
+              ws: true,
+            },
+          },
+        }
+      : {}),
     headers: {
       'Cache-Control': 'no-store',
     },

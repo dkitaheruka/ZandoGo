@@ -321,8 +321,11 @@ export function ChatPage() {
       setTimeout(() => {
         navigate('/cart');
       }, 1000);
-    } catch {
-      setAcceptingNotice('Erreur lors de la validation.');
+    } catch (err: any) {
+      const apiMsg = err?.response?.data?.message;
+      setAcceptingNotice(
+        Array.isArray(apiMsg) ? apiMsg.join(' ') : apiMsg || 'Erreur lors de la validation.',
+      );
     }
   }
 
@@ -466,7 +469,7 @@ export function ChatPage() {
     .toUpperCase();
 
   return (
-    <div className="mx-auto max-w-6xl px-3 py-4 sm:px-6 sm:py-6">
+    <div className="mx-auto max-w-6xl px-3 py-2.5 sm:px-6 sm:py-4">
       {/* Title */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-encre/10 pb-5">
         <div>

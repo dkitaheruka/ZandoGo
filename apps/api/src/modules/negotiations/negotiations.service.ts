@@ -7,11 +7,24 @@ import {
 import { ConversationType, RoleName } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
+import { NotificationsGateway } from '../realtime/notifications.gateway';
 import { CreateNegotiationDto, UpdateNegotiationDto } from './dto/negotiation.dto';
+
+function formatExactUsd(val: unknown): string {
+  const raw = String(val ?? '0').trim();
+  if (/^-?\d+(\.\d+)?$/.test(raw)) {
+    const [intPart, decPart = ''] = raw.split('.');
+    return decPart.length >= 2 ? `${intPart}.${decPart}` : `${intPart}.${decPart.padEnd(2, '0')}`;
+  }
+  return raw;
+}
 
 @Injectable()
 export class NegotiationsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notifications: NotificationsGateway,
+  ) {}
 
   private hasVendorStaffRole(user: AuthenticatedUser, storeId: string): boolean {
     return user.roles.some(
@@ -152,11 +165,28 @@ export class NegotiationsService {
         data: {
           conversationId: conv.id,
           senderId: user.id,
-          content: `Demande de devis : ${row.requestedQty} × ${product.title} à $${Number(row.requestedPriceUsd).toFixed(2)}/u${row.destinationCity ? ` · Livraison : ${row.destinationCity}` : ''}${row.notes ? ` — "${row.notes}"` : ''}`,
+          content: `Demande de devis : ${row.requestedQty} × ${product.title} à $${formatExactUsd(row.requestedPriceUsd)}/u${row.requestedDeliveryFeeUsd !== null && row.requestedDeliveryFeeUsd !== undefined ? ` · Transport : $${formatExactUsd(row.requestedDeliveryFeeUsd)}` : ''}${row.destinationCity ? ` · Livraison : ${row.destinationCity}` : ''}${row.notes ? ` — "${row.notes}"` : ''}`,
           sourceLanguage: 'fr',
         },
       });
     }
+
+    const buyerLabel = row.buyer?.fullName || row.buyer?.email || 'Un client';
+    const priceLabel = `$${formatExactUsd(row.requestedPriceUsd)}/u`;
+    const deliveryLabel =
+      row.requestedDeliveryFeeUsd !== null && row.requestedDeliveryFeeUsd !== undefined
+        ? ` · Transport : $${formatExactUsd(row.requestedDeliveryFeeUsd)}`
+        : '';
+    await this.notifications.notifyStoreOperators(
+      product.storeId,
+      {
+        type: 'negotiation.created',
+        title: `Nouvelle négociation · ${product.store.storeName}`,
+        body: `${buyerLabel} propose ${priceLabel} pour ${row.requestedQty} × ${product.title}${deliveryLabel}${row.destinationCity ? ` (${row.destinationCity})` : ''}.`,
+        data: { negotiationId: row.id, productId: product.id, storeId: product.storeId },
+      },
+      user.id,
+    );
 
     return this.mapNegotiation(row);
   }
@@ -190,6 +220,21 @@ export class NegotiationsService {
         buyer: { select: { id: true, fullName: true, email: true } },
       },
     });
+
+    const exactPrice = formatExactUsd(updated.agreedPriceUsd ?? updated.requestedPriceUsd);
+    const statusLabel =
+      updated.status === 'ACCEPTED_BY_VENDOR'
+        ? `acceptée à $${exactPrice}/unité`
+        : updated.status === 'REJECTED'
+          ? 'refusée par le vendeur'
+          : `mise à jour ($${exactPrice}/unité)`;
+    await this.notifications.notifyUser({
+      userId: updated.buyerId,
+      type: `negotiation.${updated.status.toLowerCase()}`,
+      title: `Négociation ${statusLabel} · ${updated.store.storeName}`,
+      body: `Votre demande pour ${updated.requestedQty} × ${updated.product?.title || 'Article'} est ${statusLabel}.`,
+      data: { negotiationId: updated.id, productId: updated.productId, storeId: updated.storeId },
+    }).catch(() => {});
 
     return this.mapNegotiation(updated);
   }
@@ -250,6 +295,19 @@ export class NegotiationsService {
         buyer: { select: { id: true, fullName: true, email: true } },
       },
     });
+
+    const buyerLabel = updated.buyer?.fullName || updated.buyer?.email || 'Le client';
+    const exactAgreed = formatExactUsd(updated.agreedPriceUsd ?? updated.requestedPriceUsd);
+    await this.notifications.notifyStoreOperators(
+      updated.storeId,
+      {
+        type: 'negotiation.accepted_by_buyer',
+        title: `Offre acceptée · ${updated.store.storeName}`,
+        body: `${buyerLabel} a validé l’offre de $${exactAgreed}/unité pour ${updated.requestedQty} × ${updated.product?.title || 'Article'}.`,
+        data: { negotiationId: updated.id, productId: updated.productId, storeId: updated.storeId },
+      },
+      user.id,
+    );
 
     return this.mapNegotiation(updated);
   }

@@ -67,8 +67,8 @@ export class CreateProductDto {
   productType?: 'PHYSICAL' | 'DIGITAL' | 'SERVICE';
 
   @IsOptional()
-  @IsIn(['UNIT', 'KM', 'FIXED'])
-  pricingUnit?: 'UNIT' | 'KM' | 'FIXED';
+  @IsIn(['UNIT', 'KM', 'FIXED', 'HOUR', 'FLAT'])
+  pricingUnit?: 'UNIT' | 'KM' | 'FIXED' | 'HOUR' | 'FLAT';
 
   @IsOptional()
   @IsIn(['B2C', 'B2B', 'BOTH'])

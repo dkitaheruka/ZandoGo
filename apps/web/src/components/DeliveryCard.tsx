@@ -1,6 +1,15 @@
 import { useEffect, useRef, useState, type ChangeEvent, type PointerEvent } from 'react';
-import { Camera, Eraser, ImagePlus, PenTool, X } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Camera, Eraser, ImagePlus, MessageSquare, PenTool, Phone, X } from 'lucide-react';
 import { api, isRealApiMode } from '../lib/api';
+import { safeGoogleMapsUrl } from '../lib/notification-alerts';
+import {
+  enqueueDeliveryProof,
+  flushSingleDeliveryProof,
+  getQueuedDeliveryProof,
+  isNetworkError,
+  type PendingDeliveryProof,
+} from '../lib/offline-delivery-queue';
 import { acceptAttribute, dataUrlToFile, readCompressedImageDataUrl, uploadFile, validateFile } from '../lib/upload';
 import type { DeliveryJob } from '../lib/types';
 
@@ -38,13 +47,24 @@ function mapsUrl(lat: number, lng: number) {
 }
 
 function directionsUrl(job: DeliveryJob) {
+  const safe = safeGoogleMapsUrl(job.dropoffRouteUrl);
+  if (safe) return safe;
   const origin = `${job.pickupLat},${job.pickupLng}`;
   const destination = `${job.dropoffLat},${job.dropoffLng}`;
   return `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(destination)}&travelmode=driving`;
 }
 
+function pickupDirectionsUrl(job: DeliveryJob) {
+  const safe = safeGoogleMapsUrl(job.pickupRouteUrl);
+  if (safe) return safe;
+  const destination = `${job.pickupLat},${job.pickupLng}`;
+  return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}&travelmode=driving`;
+}
+
 export function DeliveryCard({ job, onChanged }: { job: DeliveryJob; onChanged: () => void }) {
+  const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
+  const [chatBusy, setChatBusy] = useState<'client' | 'store' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showProof, setShowProof] = useState(false);
   const [proofType, setProofType] = useState<ProofType>('OTP_CODE');
@@ -53,6 +73,10 @@ export function DeliveryCard({ job, onChanged }: { job: DeliveryJob; onChanged: 
   const [otp, setOtp] = useState('');
   const [counterFee, setCounterFee] = useState(String(job.negotiatedFeeUsd ?? job.estimatedFee));
   const [confirmFail, setConfirmFail] = useState(false);
+  const [queuedProof, setQueuedProof] = useState<PendingDeliveryProof | undefined>(() =>
+    getQueuedDeliveryProof(job.id),
+  );
+  const [offlineNotice, setOfflineNotice] = useState<string | null>(null);
   const sigCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const isDrawingRef = useRef(false);
   const hasSignedRef = useRef(false);
@@ -206,7 +230,28 @@ export function DeliveryCard({ job, onChanged }: { job: DeliveryJob; onChanged: 
   async function complete() {
     setBusy(true);
     setError(null);
+    setOfflineNotice(null);
+    const position = await getPosition({ lat: job.dropoffLat, lng: job.dropoffLng });
+    const rawProofPayload = {
+      deliveryId: job.id,
+      orderNumber: order.orderNumber,
+      proofType,
+      fileUrl: proofType === 'OTP_CODE' ? undefined : fileUrl,
+      otpValue: proofType === 'OTP_CODE' ? otp : undefined,
+      lat: position.lat,
+      lng: position.lng,
+    };
     try {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        const saved = enqueueDeliveryProof(rawProofPayload);
+        if (!saved) {
+          throw new Error('Stockage local plein : impossible de sauvegarder la preuve hors ligne.');
+        }
+        setQueuedProof(getQueuedDeliveryProof(job.id));
+        setShowProof(false);
+        setOfflineNotice('Preuve sauvegardée hors ligne. Elle sera envoyée automatiquement dès le retour du réseau.');
+        return;
+      }
       let submittedFileUrl: string | undefined = proofType === 'OTP_CODE' ? undefined : fileUrl;
       if (proofType !== 'OTP_CODE' && isRealApiMode && fileUrl.startsWith('data:')) {
         submittedFileUrl = await uploadFile(
@@ -214,7 +259,6 @@ export function DeliveryCard({ job, onChanged }: { job: DeliveryJob; onChanged: 
           'DELIVERY_PROOF',
         );
       }
-      const position = await getPosition({ lat: job.dropoffLat, lng: job.dropoffLng });
       await api.post(`/delivery/deliveries/${job.id}/complete`, {
         proofType,
         fileUrl: submittedFileUrl,
@@ -222,11 +266,76 @@ export function DeliveryCard({ job, onChanged }: { job: DeliveryJob; onChanged: 
         lat: position.lat,
         lng: position.lng,
       });
+      setQueuedProof(undefined);
       onChanged();
     } catch (err) {
+      if (isNetworkError(err)) {
+        const saved = enqueueDeliveryProof(rawProofPayload);
+        if (saved) {
+          setQueuedProof(getQueuedDeliveryProof(job.id));
+          setShowProof(false);
+          setOfflineNotice('Coupure réseau détectée : preuve sauvegardée localement, envoi automatique dès reconnexion.');
+          return;
+        }
+      }
       setError(describeError(err, 'Confirmation impossible.'));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function retryQueuedProof() {
+    if (!queuedProof) return;
+    setBusy(true);
+    setError(null);
+    const outcome = await flushSingleDeliveryProof(queuedProof);
+    setBusy(false);
+    if (outcome === 'synced') {
+      setQueuedProof(undefined);
+      setOfflineNotice(null);
+      onChanged();
+    } else if (outcome === 'dropped') {
+      setQueuedProof(undefined);
+      setOfflineNotice(null);
+      setError('La preuve en attente a été refusée par le serveur (code expiré ou course déjà clôturée).');
+    } else {
+      setQueuedProof(getQueuedDeliveryProof(job.id));
+      setOfflineNotice('Réseau toujours indisponible : la preuve reste en file d’attente.');
+    }
+  }
+
+  async function openChat(target: 'client' | 'store') {
+    setChatBusy(target);
+    setError(null);
+    try {
+      const payload =
+        target === 'client'
+          ? {
+              type: 'CUSTOMER_DELIVERY',
+              orderId: order.id,
+              orderNumber: order.orderNumber,
+              otherUserId: order.customerId || order.customer?.id,
+              storeId: store.id,
+              storeName: order.customer?.fullName || `Client · ${order.orderNumber}`,
+              productTitle: `Livraison ${order.orderNumber}`,
+              productPriceUsd: Number(job.negotiatedFeeUsd ?? job.estimatedFee),
+            }
+          : {
+              type: 'CUSTOMER_VENDOR',
+              orderId: order.id,
+              orderNumber: order.orderNumber,
+              otherUserId: store.ownerId,
+              storeId: store.id,
+              storeName: store.storeName,
+              productTitle: `Retrait ${order.orderNumber}`,
+              productPriceUsd: Number(job.negotiatedFeeUsd ?? job.estimatedFee),
+            };
+      const { data } = await api.post<{ id: string }>('/chat/conversations', payload);
+      navigate('/chat', { state: { conversationId: data.id } });
+    } catch (err) {
+      setError(describeError(err, 'Impossible d’ouvrir la conversation.'));
+    } finally {
+      setChatBusy(null);
     }
   }
 
@@ -254,14 +363,32 @@ export function DeliveryCard({ job, onChanged }: { job: DeliveryJob; onChanged: 
           Course : {Number(job.estimatedFee).toLocaleString('fr-FR', { maximumFractionDigits: 2 })} $
           {job.distanceKm !== undefined && ` · ${job.distanceKm.toFixed(1)} km estimés à vol d’oiseau`}
         </p>
+        {job.status === 'ASSIGNED' && (
+          <a
+            href={pickupDirectionsUrl(job)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-2 inline-flex items-center gap-1.5 rounded-card bg-seve px-3.5 py-2 text-xs font-display font-bold text-white hover:bg-seve/90 transition"
+          >
+            Itinéraire vers la boutique (retrait) ↗
+          </a>
+        )}
         <p className="flex flex-wrap gap-4 text-xs font-semibold">
+          <a
+            href={pickupDirectionsUrl(job)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-seve hover:underline"
+          >
+            Route vers la boutique ↗
+          </a>
           <a
             href={directionsUrl(job)}
             target="_blank"
             rel="noopener noreferrer"
             className="text-seve hover:underline"
           >
-            Itinéraire complet Google Maps ↗
+            Itinéraire boutique → client ↗
           </a>
           <a
             href={mapsUrl(job.dropoffLat, job.dropoffLng)}
@@ -269,9 +396,41 @@ export function DeliveryCard({ job, onChanged }: { job: DeliveryJob; onChanged: 
             rel="noopener noreferrer"
             className="text-seve hover:underline"
           >
-            Voir le point de livraison ↗
+            Point de livraison ↗
           </a>
         </p>
+
+        <div className="mt-2 flex flex-wrap items-center gap-2 pt-1">
+          <button
+            type="button"
+            disabled={chatBusy !== null}
+            onClick={() => void openChat('client')}
+            className="inline-flex items-center gap-1.5 rounded-card bg-nuit px-3 py-1.5 text-xs font-display font-bold text-safran hover:bg-nuit/90 transition disabled:opacity-60"
+          >
+            <MessageSquare className="h-3.5 w-3.5" />
+            <span>{chatBusy === 'client' ? 'Ouverture…' : 'Discuter (client)'}</span>
+          </button>
+          {store.ownerId && (
+            <button
+              type="button"
+              disabled={chatBusy !== null}
+              onClick={() => void openChat('store')}
+              className="inline-flex items-center gap-1.5 rounded-card border border-seve/30 bg-seve/10 px-3 py-1.5 text-xs font-display font-bold text-seve hover:bg-seve/20 transition disabled:opacity-60"
+            >
+              <MessageSquare className="h-3.5 w-3.5" />
+              <span>{chatBusy === 'store' ? 'Ouverture…' : 'Discuter (boutique)'}</span>
+            </button>
+          )}
+          {order.customer?.phone && (
+            <a
+              href={`tel:${order.customer.phone}`}
+              className="inline-flex items-center gap-1.5 rounded-card border border-encre/15 bg-brume px-3 py-1.5 text-xs font-semibold text-nuit hover:bg-encre/10 transition"
+            >
+              <Phone className="h-3.5 w-3.5 text-seve" />
+              <span>Appeler client</span>
+            </a>
+          )}
+        </div>
       </div>
 
       {job.feeNegotiationStatus === 'PENDING_CUSTOMER_APPROVAL' ||
@@ -572,6 +731,25 @@ export function DeliveryCard({ job, onChanged }: { job: DeliveryJob; onChanged: 
               {new Date(job.deliveryProof.recordedAt).toLocaleString('fr-FR')}
             </p>
           </div>
+        </div>
+      )}
+
+      {(queuedProof || offlineNotice) && (
+        <div className="mt-4 rounded-card border border-safran/50 bg-safran/15 px-3.5 py-2.5 text-xs text-nuit flex flex-wrap items-center justify-between gap-2">
+          <span>
+            {offlineNotice ||
+              'Preuve de remise en attente de réseau — envoi automatique dès reconnexion.'}
+          </span>
+          {queuedProof && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void retryQueuedProof()}
+              className="rounded-lg bg-nuit px-2.5 py-1 text-[11px] font-display font-bold text-safran hover:bg-nuit/90 disabled:opacity-50"
+            >
+              {busy ? 'Envoi…' : 'Réessayer maintenant'}
+            </button>
+          )}
         </div>
       )}
 

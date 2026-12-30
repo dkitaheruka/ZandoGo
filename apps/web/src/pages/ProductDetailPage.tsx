@@ -27,11 +27,13 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth-context';
+import { formatExactUsd, parseExactUsdInput } from '../lib/money';
 import { useUserPresence } from '../lib/presence-context';
 import { useStore } from '../lib/store-context';
 import { OnlineBadge } from '../components/OnlineBadge';
 import { PaymentOperatorStrip } from '../components/PaymentOperatorLogos';
 import { ShareActions } from '../components/ShareActions';
+import { shouldHideCartButton } from '../lib/product-rules';
 import type { Product, ProductReview } from '../lib/types';
 
 const CITY_SHIPPING_BASE: Record<string, { label: string; expressUsd: number; freightUsd: number }> = {
@@ -113,7 +115,10 @@ export function ProductDetailPage() {
     api.get<Product>(`/products/${id}`).then(({ data }) => {
       setProduct(data);
       setActiveMediaIdx(0);
-      setVariantId(data.variants[0]?.id ?? '');
+      const firstAvailable =
+        data.variants.find((v) => v.stockQty === undefined || v.stockQty === null || v.stockQty > 0) ??
+        data.variants[0];
+      setVariantId(firstAvailable?.id ?? '');
       const base = Number(data.basePriceUsd);
       setTargetPrice(base);
       setPriceAlertTarget((base * 0.9).toFixed(2));
@@ -197,9 +202,11 @@ export function ProductDetailPage() {
     }
   }
 
-  const stockAvailable = selectedVariant?.stockQty ?? product.stockQty ?? 0;
-  const outOfStock = isPhysical && stockAvailable <= 0;
-  const isLowStock = isPhysical && stockAvailable > 0 && stockAvailable <= (product.lowStockThreshold || 5);
+  const explicitStock = selectedVariant?.stockQty ?? product.stockQty;
+  const stockAvailable = explicitStock ?? 0;
+  const outOfStock = isPhysical && explicitStock !== undefined && explicitStock !== null && explicitStock <= 0;
+  const isLowStock = isPhysical && explicitStock !== undefined && explicitStock !== null && explicitStock > 0 && explicitStock <= (product.lowStockThreshold || 5);
+  const hideCartButton = shouldHideCartButton(product);
 
   const cityCfg = CITY_SHIPPING_BASE[simCity] || CITY_SHIPPING_BASE.Goma;
   const simShippingUsd =
@@ -300,39 +307,96 @@ export function ProductDetailPage() {
     }
   }
 
+  async function handleDirectChat() {
+    if (!product) return;
+    if (!user) {
+      navigate(`/login?redirect=${encodeURIComponent(location.pathname)}`);
+      return;
+    }
+    setContactError(null);
+    try {
+      const { data } = await api.post<{ id: string }>('/chat/conversations', {
+        type: 'CUSTOMER_VENDOR',
+        storeId: product.store?.id || 'store-1',
+        storeName: product.store?.storeName,
+        productId: product.id,
+        productTitle: product.title,
+        productImage: product.images[0]?.url,
+        productPriceUsd: Number(product.basePriceUsd),
+        otherUserId: product.store?.ownerId,
+      });
+      navigate('/chat', { state: { conversationId: data.id } });
+    } catch {
+      setContactError('Impossible d’ouvrir le chat.');
+    }
+  }
+
   async function handleSendNegotiation(e: FormEvent) {
     e.preventDefault();
     if (!user) {
       navigate(`/login?redirect=${encodeURIComponent(location.pathname)}`);
       return;
     }
+    if (!product?.id) {
+      setNegotiationSuccess('Produit introuvable. Rechargez la page puis réessayez.');
+      return;
+    }
+    const cleanQty = Math.max(1, Math.trunc(Number(targetQty) || 1));
+    const parsedPrice = parseExactUsdInput(targetPrice, {
+      min: 0.01,
+      fieldLabel: 'Le prix unitaire proposé',
+    });
+    if (!parsedPrice.ok) {
+      setNegotiationSuccess(parsedPrice.error);
+      return;
+    }
+    const parsedDeliveryFee = parseExactUsdInput(targetDeliveryFee, {
+      min: 0,
+      fieldLabel: 'Les frais de transport',
+    });
+    if (!parsedDeliveryFee.ok) {
+      setNegotiationSuccess(parsedDeliveryFee.error);
+      return;
+    }
+    const cleanPrice = parsedPrice.value;
+    const cleanDeliveryFee = parsedDeliveryFee.value;
     setNegotiationSubmitting(true);
     setNegotiationSuccess(null);
     try {
-      await api.post('/negotiations', {
-        productId: product?.id,
-        productTitle: product?.title,
-        productImage: product?.images[0]?.url,
-        storeId: product?.store?.id || 'store-1',
-        storeName: product?.store?.storeName,
-        requestedQty: targetQty,
-        requestedPriceUsd: targetPrice,
-        transportMode: targetTransportMode,
-        requestedDeliveryFeeUsd: targetDeliveryFee,
-        currency: 'USD',
-        notes: negotiationNote,
-        destinationCity: targetCity,
-      });
+      const payload: {
+        productId: string;
+        requestedQty: number;
+        requestedPriceUsd: number;
+        transportMode?: string;
+        requestedDeliveryFeeUsd?: number;
+        destinationCity?: string;
+        notes?: string;
+      } = {
+        productId: product.id,
+        requestedQty: cleanQty,
+        requestedPriceUsd: cleanPrice,
+        requestedDeliveryFeeUsd: cleanDeliveryFee,
+      };
+      if (targetTransportMode.trim()) payload.transportMode = targetTransportMode.trim().slice(0, 120);
+      if (targetCity.trim()) payload.destinationCity = targetCity.trim().slice(0, 120);
+      if (negotiationNote.trim()) payload.notes = negotiationNote.trim().slice(0, 1000);
+
+      await api.post('/negotiations', payload);
       setNegotiationSuccess(
-        `Proposition envoyée ! $${targetPrice}/unité (${targetQty} pcs) avec transport "${targetTransportMode}" à $${targetDeliveryFee} pour ${targetCity}. Redirection vers la messagerie…`,
+        `Proposition envoyée ! $${formatExactUsd(parsedPrice.raw)}/unité (${cleanQty} pcs) avec transport "${targetTransportMode}" à $${formatExactUsd(parsedDeliveryFee.raw)} pour ${targetCity}. Redirection vers la messagerie…`,
       );
       setTimeout(() => {
         setNegotiationOpen(false);
         setNegotiationSuccess(null);
         navigate('/chat');
       }, 1500);
-    } catch {
-      setNegotiationSuccess('Erreur lors de l’envoi de la négociation.');
+    } catch (err: any) {
+      const apiMsg = err?.response?.data?.message;
+      setNegotiationSuccess(
+        Array.isArray(apiMsg)
+          ? apiMsg.join(' ')
+          : apiMsg || 'Erreur lors de l’envoi de la négociation.',
+      );
     } finally {
       setNegotiationSubmitting(false);
     }
@@ -355,23 +419,23 @@ export function ProductDetailPage() {
   }
 
   return (
-    <div className="mx-auto max-w-7xl px-3 py-4 sm:px-6 sm:py-8">
+    <div className="mx-auto max-w-7xl px-2.5 py-2 sm:px-5 sm:py-3">
       {/* Breadcrumb */}
-      <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
-        <div className="flex items-center gap-2 text-xs text-encre/60 font-medium">
-          <Link to="/" className="hover:text-seve">Accueil</Link>
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+        <div className="flex items-center gap-1.5 text-xs text-encre/60 font-medium min-w-0">
+          <Link to="/" className="hover:text-seve shrink-0">Accueil</Link>
           <span>/</span>
-          <Link to="/products" className="hover:text-seve">Catalogue ZandoGo</Link>
+          <Link to="/products" className="hover:text-seve shrink-0">Catalogue ZandoGo</Link>
           <span>/</span>
-          <span className="text-nuit font-semibold truncate max-w-sm">{product.title}</span>
+          <span className="text-nuit font-semibold truncate max-w-[14rem] sm:max-w-sm">{product.title}</span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <ShareActions compact url={`/products/${product.id}`} title={product.title} text={`Découvrez cette offre chez ${product.store.storeName} sur ZandoGo.`} />
           <button
             type="button"
             onClick={() => toggleWishlist(product.id)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-card border text-xs font-semibold transition ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-card border text-xs font-semibold transition ${
               wishlisted
                 ? 'bg-wax text-white border-wax'
                 : 'bg-white text-encre/80 border-encre/15 hover:border-wax/50'
@@ -384,7 +448,7 @@ export function ProductDetailPage() {
           <button
             type="button"
             onClick={() => toggleCompare(product)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-card border text-xs font-semibold transition ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-card border text-xs font-semibold transition ${
               compared
                 ? 'bg-safran text-nuit border-safran'
                 : 'bg-white text-encre/80 border-encre/15 hover:border-seve'
@@ -396,7 +460,7 @@ export function ProductDetailPage() {
         </div>
       </div>
 
-      <div className="mb-5 rounded-2xl border border-seve/15 bg-seve/[0.035] p-3 sm:flex sm:items-center sm:justify-between sm:gap-4 sm:px-4">
+      <div className="mb-3 rounded-xl border border-seve/15 bg-seve/[0.035] p-2.5 sm:flex sm:items-center sm:justify-between sm:gap-3 sm:px-3.5">
         <div className="min-w-0">
           <p className="flex items-center gap-2 text-xs font-semibold text-nuit">
             <Bell className="h-4 w-4 shrink-0 text-seve" /> Alerte de baisse de prix
@@ -432,9 +496,9 @@ export function ProductDetailPage() {
         {priceAlertMessage && <p role="status" className="mt-2 w-full text-[11px] text-seve sm:basis-full">{priceAlertMessage}</p>}
       </div>
 
-      <div className="grid lg:grid-cols-[1.1fr_1fr] gap-8 items-start">
+      <div className="grid lg:grid-cols-[1.05fr_1fr] gap-3.5 lg:gap-5 items-start">
         {/* Left: Product Media Gallery + Escrow + Landed Cost Simulator */}
-        <div className="space-y-4">
+        <div className="space-y-2.5">
           {(() => {
             const galleryImages = product.images || [];
             const hasVideo = Boolean(product.videoUrl);
@@ -444,7 +508,7 @@ export function ProductDetailPage() {
             const currentGalleryImage = !isVideoSlide ? galleryImages[safeSlideIdx] : null;
 
             return (
-              <div className="space-y-2.5">
+              <div className="space-y-1.5">
                 <div className="rounded-card border border-encre/10 bg-white overflow-hidden shadow-xs relative group">
                   <div className="aspect-[4/3] bg-brume flex items-center justify-center overflow-hidden">
                     {isVideoSlide && product.videoUrl ? (
@@ -531,7 +595,7 @@ export function ProductDetailPage() {
                 </div>
 
                 {totalSlides > 1 && (
-                  <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
                     {galleryImages.map((img, idx) => {
                       const active = idx === safeSlideIdx;
                       return (
@@ -539,7 +603,7 @@ export function ProductDetailPage() {
                           key={img.id || idx}
                           type="button"
                           onClick={() => setActiveMediaIdx(idx)}
-                          className={`relative h-16 w-20 shrink-0 rounded-card overflow-hidden border-2 transition ${
+                          className={`relative h-12 w-16 shrink-0 rounded-card overflow-hidden border-2 transition ${
                             active ? 'border-seve ring-2 ring-seve/25' : 'border-encre/15 opacity-75 hover:opacity-100'
                           }`}
                           title={img.altText || `Photo ${idx + 1}`}
@@ -557,7 +621,7 @@ export function ProductDetailPage() {
                       <button
                         type="button"
                         onClick={() => setActiveMediaIdx(galleryImages.length)}
-                        className={`relative h-16 w-24 shrink-0 rounded-card overflow-hidden border-2 bg-nuit text-brume flex flex-col items-center justify-center gap-1 transition ${
+                        className={`relative h-12 w-20 shrink-0 rounded-card overflow-hidden border-2 bg-nuit text-brume flex flex-col items-center justify-center gap-0.5 transition ${
                           isVideoSlide ? 'border-safran ring-2 ring-safran/35' : 'border-encre/15 opacity-85 hover:opacity-100'
                         }`}
                         title="Regarder la vidéo de présentation"
@@ -575,35 +639,35 @@ export function ProductDetailPage() {
           })()}
 
           {/* Guarantee & Escrow Card */}
-          <div className="rounded-card border border-white/10 bg-nuit text-brume p-5 text-xs space-y-2 shadow-xs">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-seve font-display font-semibold">
+          <div className="rounded-card border border-white/10 bg-nuit text-brume p-3 text-xs space-y-1.5 shadow-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-seve font-display font-semibold">
                 <ShieldCheck className="w-4 h-4 text-seve" />
                 <span>Protection Séquestre ZandoGo 100%</span>
               </div>
-              <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-safran bg-safran/20 px-2 py-0.5 rounded border border-safran/35">
+              <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-safran bg-safran/20 px-2 py-0.5 rounded border border-safran/35 shrink-0">
                 Garantie RDC
               </span>
             </div>
-            <p className="text-brume/75 leading-relaxed text-[11px]">
+            <p className="text-brume/75 leading-snug text-[11px]">
               Fonds bloqués sous séquestre sécurisé. Le vendeur n’est crédité qu’après confirmation de livraison et d’inspection conforme de votre part.
             </p>
-            <div className="pt-2 border-t border-white/10">
+            <div className="pt-1.5 border-t border-white/10">
               <PaymentOperatorStrip compact dark />
             </div>
           </div>
 
           {/* Interactive B2B / RDC Landed Cost Simulator */}
-          <div className="rounded-card border border-encre/10 bg-white p-5 text-xs space-y-4 shadow-xs">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 font-display font-bold text-nuit">
+          <div className="rounded-card border border-encre/10 bg-white p-3 text-xs space-y-2.5 shadow-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-display font-bold text-nuit">
                 <Calculator className="w-4 h-4 text-seve" />
                 <span>Simulateur Coût Rendu RDC</span>
               </div>
-              <span className="text-[10px] font-mono text-encre/50">1 USD = {exchangeRate.toLocaleString('fr-FR')} CDF</span>
+              <span className="text-[10px] font-mono text-encre/50 shrink-0">1 USD = {exchangeRate.toLocaleString('fr-FR')} CDF</span>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="block text-[11px] font-semibold text-encre/70 mb-1">Ville de livraison</label>
                 <select
@@ -633,7 +697,7 @@ export function ProductDetailPage() {
               </div>
             </div>
 
-            <div className="pt-3 border-t border-encre/10 flex items-center justify-between">
+            <div className="pt-2 border-t border-encre/10 flex items-center justify-between gap-2">
               <div>
                 <span className="text-[11px] text-encre/60 block">
                   {quantity} × {formatPrimaryPrice(activeUnitPrice)} + transport ({formatPrimaryPrice(simShippingUsd)})
@@ -655,9 +719,9 @@ export function ProductDetailPage() {
         </div>
 
         {/* Right: Pricing, Tiers, Vendor & Purchase Module */}
-        <div className="space-y-6">
+        <div className="space-y-3 min-w-0">
           {/* Supplier Lockup */}
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-encre/10 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-encre/10 text-xs">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-display font-bold text-nuit">{product.store.storeName}</span>
               {product.store.isCertified ? (
@@ -724,12 +788,12 @@ export function ProductDetailPage() {
 
           {/* Title + Rating */}
           <div>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold text-nuit leading-tight">
+            <h1 className="font-display text-xl sm:text-2xl font-bold text-nuit leading-tight">
               {product.title}
             </h1>
-            <div className="mt-2 flex items-center gap-3 text-xs">
+            <div className="mt-1 flex items-center gap-2.5 text-xs">
               <span className="inline-flex items-center gap-1 font-display font-bold text-nuit tabular-nums">
-                <Star className="w-4 h-4 text-safran fill-safran" />
+                <Star className="w-3.5 h-3.5 text-safran fill-safran" />
                 {avgRating.toFixed(1)} / 5
               </span>
               <span className="text-encre/50">·</span>
@@ -741,12 +805,12 @@ export function ProductDetailPage() {
 
           {/* Tiered Bulk Pricing Table */}
           {product.priceTiers && product.priceTiers.length > 0 ? (
-            <div className="rounded-card border border-encre/10 bg-white p-4 shadow-xs">
-              <div className="flex items-center justify-between mb-3 text-xs">
-                <span className="font-display font-semibold text-nuit uppercase tracking-wider text-[11px]">
+            <div className="rounded-card border border-encre/10 bg-white p-2.5 sm:p-3 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 mb-2 text-xs">
+                <span className="font-display font-semibold text-nuit uppercase tracking-wider text-[10px] sm:text-[11px]">
                   {isKm ? 'Tarifs dégressifs selon distance (en km)' : 'Tarifs selon quantité (Vente au détail & gros)'}
                 </span>
-                <span className="text-[11px] font-display text-nuit font-semibold bg-safran/20 px-2.5 py-0.5 rounded-md border border-safran/40">
+                <span className="text-[10px] font-display text-nuit font-semibold bg-safran/20 px-2 py-0.5 rounded-md border border-safran/40">
                   {isKm ? 'Évaluation au km' : 'Prix dynamique appliqué'}
                 </span>
               </div>
@@ -762,16 +826,16 @@ export function ProductDetailPage() {
                       type="button"
                       key={idx}
                       onClick={() => setQuantity(tier.minQty)}
-                      className={`p-3 rounded-card border transition text-center ${
+                      className={`p-2 rounded-card border transition text-center ${
                         isActive
                           ? 'border-seve bg-seve/5 shadow-xs ring-1 ring-seve/30'
                           : 'border-encre/10 bg-brume/50 hover:border-seve/40'
                       }`}
                     >
-                      <p className="text-[11px] font-sans text-encre/60">
+                      <p className="text-[10px] sm:text-[11px] font-sans text-encre/60">
                         {tier.maxQty ? `${tier.minQty} - ${tier.maxQty} ${unitLbl}` : `${tier.minQty}+ ${unitLbl}`}
                       </p>
-                      <p className="text-base font-display font-bold text-nuit mt-1 tabular-nums">
+                      <p className="text-sm sm:text-base font-display font-bold text-nuit mt-0.5 tabular-nums">
                         {formatPrimaryPrice(tier.unitPriceUsd)}{isKm ? '/km' : ''}
                       </p>
                       <span className="text-[10px] text-encre/50 font-mono tabular-nums">
@@ -783,8 +847,8 @@ export function ProductDetailPage() {
               </div>
             </div>
           ) : (
-            <div className="p-4 rounded-card bg-white border border-encre/10 flex items-baseline gap-3">
-              <span className="font-display text-3xl font-extrabold text-nuit tabular-nums">
+            <div className="p-3 rounded-card bg-white border border-encre/10 flex items-baseline gap-2.5">
+              <span className="font-display text-2xl sm:text-3xl font-extrabold text-nuit tabular-nums">
                 {formatPrimaryPrice(activeUnitPrice)}{isKm ? ' / km' : ''}
               </span>
               <span className="text-xs font-mono text-encre/60 tabular-nums">
@@ -795,24 +859,24 @@ export function ProductDetailPage() {
 
           {/* Offering Meta Modules */}
           {isDigital && (
-            <div className="p-4 rounded-card bg-safran/15 border border-safran/40 text-xs text-encre">
+            <div className="p-3 rounded-card bg-safran/15 border border-safran/40 text-xs text-encre">
               <p className="font-display font-semibold text-nuit uppercase tracking-wider text-[11px] flex items-center gap-1.5">
                 <FileText className="w-4 h-4 text-seve" />
                 <span>Téléchargement Numérique Direct · Aucune livraison requise ($0)</span>
               </p>
-              <p className="text-encre/80 mt-1 leading-relaxed">
+              <p className="text-encre/80 mt-0.5 leading-snug">
                 Livre / Document PDF ({product.digitalFileSize || '18 Mo'}). Juste après validation de votre paiement (Airtel Money, M-Pesa Vodacom, Orange Money, MTN MoMo ou Carte), votre lien de téléchargement direct est activé et transmis par SMS.
               </p>
             </div>
           )}
 
           {isService && (
-            <div className="p-4 rounded-card bg-safran/15 border border-safran/40 text-xs text-encre">
+            <div className="p-3 rounded-card bg-safran/15 border border-safran/40 text-xs text-encre">
               <p className="font-display font-semibold text-nuit uppercase tracking-wider text-[11px] flex items-center gap-1.5">
                 {isKm ? <Navigation className="w-4 h-4 text-seve" /> : <Sparkles className="w-4 h-4 text-seve" />}
                 <span>{isKm ? 'Prestation Transport Évaluée au Kilomètre' : 'Prestation & Mise en Service'}</span>
               </p>
-              <p className="text-encre/80 mt-1 leading-relaxed">
+              <p className="text-encre/80 mt-0.5 leading-snug">
                 {product.serviceDuration || 'Intervention sous 24h'}. {product.fulfillmentDetails || 'Prise de contact téléphonique du technicien dans les 2 heures.'}
               </p>
             </div>
@@ -821,7 +885,7 @@ export function ProductDetailPage() {
           {product.store.isTransportAgency &&
             product.store.transportDestinations &&
             product.store.transportDestinations.length > 0 && (
-              <div className="p-4 rounded-card bg-white border border-seve/30 text-xs space-y-2.5 shadow-xs">
+              <div className="p-3 rounded-card bg-white border border-seve/30 text-xs space-y-1.5 shadow-xs">
                 <p className="font-display font-bold text-nuit uppercase tracking-wider text-[11px] flex items-center gap-1.5">
                   <Truck className="w-4 h-4 text-seve" />
                   <span>Lignes & Destinations desservies par cette Agence</span>
@@ -848,7 +912,7 @@ export function ProductDetailPage() {
             )}
 
           {isPhysical && (
-            <div className="p-3.5 rounded-card bg-white border border-encre/10 text-xs flex items-center justify-between">
+            <div className="p-2.5 rounded-card bg-white border border-encre/10 text-xs flex items-center justify-between gap-2">
               <span className="text-encre/70 font-medium">Stock entrepôt ({selectedVariant?.sku || 'STD'}) :</span>
               {outOfStock ? (
                 <span className="font-semibold text-wax">Rupture de stock temporaire</span>
@@ -865,15 +929,15 @@ export function ProductDetailPage() {
           )}
 
           {(product.description || product.videoUrl) && (
-            <div className="space-y-3 pt-1">
+            <div className="space-y-2">
               {product.description && (
-                <p className="text-xs text-encre/75 leading-relaxed">
+                <p className="text-xs text-encre/75 leading-snug">
                   {product.description}
                 </p>
               )}
 
               {product.videoUrl && (
-                <div className="rounded-card border border-encre/10 bg-white p-3.5 space-y-2.5 shadow-xs">
+                <div className="rounded-card border border-encre/10 bg-white p-2.5 space-y-1.5 shadow-xs">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-display font-bold text-nuit flex items-center gap-1.5">
                       <Video className="w-4 h-4 text-seve" />
@@ -889,7 +953,7 @@ export function ProductDetailPage() {
                       controls
                       playsInline
                       preload="metadata"
-                      className="w-full max-h-64 object-contain bg-nuit"
+                      className="w-full max-h-56 object-contain bg-nuit"
                     />
                   </div>
                 </div>
@@ -899,7 +963,7 @@ export function ProductDetailPage() {
 
           {/* Colors + Sizes + Variants Selector */}
           {(distinctColors.length > 0 || distinctSizes.length > 0 || product.variants.length > 1) && (
-            <div className="p-4 rounded-card bg-white border border-encre/10 space-y-4">
+            <div className="p-3 rounded-card bg-white border border-encre/10 space-y-2.5">
               {distinctColors.length > 0 && (
                 <div>
                   <div className="flex items-center justify-between text-xs mb-2">
@@ -1005,7 +1069,7 @@ export function ProductDetailPage() {
 
           {/* Distance Calculator (when pricingUnit === 'KM') OR Standard Quantity Selector */}
           {isKm ? (
-            <div className="p-4 rounded-card bg-white border border-seve/30 space-y-3 shadow-xs">
+            <div className="p-3 rounded-card bg-white border border-seve/30 space-y-2 shadow-xs">
               <div className="flex items-center justify-between text-xs">
                 <label htmlFor="km-input" className="font-display font-bold text-nuit flex items-center gap-1.5">
                   <Navigation className="w-4 h-4 text-seve" />
@@ -1022,7 +1086,7 @@ export function ProductDetailPage() {
                     key={preset.label}
                     type="button"
                     onClick={() => setQuantity(preset.km)}
-                    className={`px-2.5 py-1 rounded-full text-[11px] border transition ${
+                    className={`px-2 py-1 rounded-full text-[11px] border transition ${
                       quantity === preset.km
                         ? 'bg-nuit text-safran border-nuit font-bold'
                         : 'bg-brume/60 text-encre/80 border-encre/15 hover:border-seve'
@@ -1033,7 +1097,7 @@ export function ProductDetailPage() {
                 ))}
               </div>
 
-              <div className="flex items-center justify-between gap-4 pt-1">
+              <div className="flex items-center justify-between gap-3 pt-0.5">
                 <div className="flex items-center gap-2 flex-1">
                   <input
                     id="km-input"
@@ -1058,10 +1122,10 @@ export function ProductDetailPage() {
             </div>
           ) : (
             isPhysical && (
-              <div className="flex items-center justify-between p-3.5 rounded-card bg-white border border-encre/10">
-                <div className="flex items-center gap-3">
+              <div className="flex items-center justify-between p-2.5 rounded-card bg-white border border-encre/10">
+                <div className="flex items-center gap-2.5">
                   <label htmlFor="qty-input" className="text-xs font-semibold text-encre/80">
-                    Quantité commandée :
+                    Quantité :
                   </label>
                   <div className="flex items-center border border-encre/20 rounded-lg bg-brume/50 overflow-hidden">
                     <button
@@ -1091,7 +1155,7 @@ export function ProductDetailPage() {
                 </div>
 
                 <div className="text-right">
-                  <span className="text-[11px] text-encre/50 block font-sans">Sous-total estimé</span>
+                  <span className="text-[10px] text-encre/50 block font-sans">Sous-total estimé</span>
                   <span className="font-display text-base font-bold text-nuit tabular-nums">
                     {formatPrimaryPrice(activeUnitPrice * quantity)}
                   </span>
@@ -1101,12 +1165,28 @@ export function ProductDetailPage() {
           )}
 
           {/* Primary Action Buttons */}
-          <div className="space-y-3 pt-2">
-            <div className="flex flex-col sm:flex-row gap-3">
-              {outOfStock ? (
+          <div className="space-y-2 pt-0.5">
+            {hideCartButton && (
+              <p className="rounded-card border border-seve/20 bg-seve/5 px-3 py-2 text-[11px] text-nuit">
+                {product.store.isTransportAgency || isKm
+                  ? 'Offre de transport : choisie au moment de la livraison ou sur accord direct avec l’agence.'
+                  : 'Offre sur devis : discutez directement avec le prestataire pour convenir du tarif et des modalités.'}
+              </p>
+            )}
+            <div className="flex flex-col sm:flex-row gap-2">
+              {hideCartButton ? (
+                <button
+                  type="button"
+                  onClick={() => void handleDirectChat()}
+                  className="flex-1 rounded-card bg-seve hover:bg-seve/90 text-brume font-display font-bold py-2.5 sm:py-3 text-xs transition shadow-xs flex items-center justify-center gap-2"
+                >
+                  <MessageSquare className="w-4 h-4 text-brume" />
+                  <span>{product.store.isTransportAgency || isKm ? 'Discuter avec l’agence' : 'Discuter'}</span>
+                </button>
+              ) : outOfStock ? (
                 <button
                   disabled
-                  className="w-full rounded-card bg-encre/10 text-encre/40 font-medium py-3.5 text-xs cursor-not-allowed"
+                  className="w-full rounded-card bg-encre/10 text-encre/40 font-medium py-2.5 sm:py-3 text-xs cursor-not-allowed"
                 >
                   Article temporairement épuisé
                 </button>
@@ -1114,7 +1194,7 @@ export function ProductDetailPage() {
                 <button
                   onClick={handleAddToCart}
                   disabled={status === 'adding'}
-                  className="flex-1 rounded-card bg-seve hover:bg-seve/90 text-brume font-display font-bold py-3.5 text-xs transition shadow-xs flex items-center justify-center gap-2"
+                  className="flex-1 rounded-card bg-seve hover:bg-seve/90 text-brume font-display font-bold py-2.5 sm:py-3 text-xs transition shadow-xs flex items-center justify-center gap-2"
                 >
                   {status === 'adding' ? (
                     <span>Ajout au panier…</span>
@@ -1135,10 +1215,10 @@ export function ProductDetailPage() {
               <button
                 type="button"
                 onClick={() => setNegotiationOpen(true)}
-                className="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-card bg-nuit hover:bg-nuit/90 text-safran border border-safran/40 hover:border-safran font-display font-bold text-xs transition shadow-xs"
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 sm:py-3 rounded-card bg-nuit hover:bg-nuit/90 text-safran border border-safran/40 hover:border-safran font-display font-bold text-xs transition shadow-xs"
               >
                 <Handshake className="w-4 h-4 text-safran" />
-                <span>Discuter & Négocier (Prix & Transport)</span>
+                <span>{hideCartButton ? 'Demander un devis' : 'Discuter & Négocier (Prix & Transport)'}</span>
               </button>
             </div>
 
@@ -1162,32 +1242,73 @@ export function ProductDetailPage() {
               </div>
             )}
           </div>
+
+          {/* Add Review Form */}
+          <form onSubmit={handleSubmitReview} className="p-3 rounded-card bg-white border border-encre/10 shadow-xs space-y-2">
+            <h3 className="font-display font-bold text-sm text-nuit">Laisser un avis sur cette offre</h3>
+            <div>
+              <label className="block text-xs font-semibold text-encre/70 mb-1">Note attribuée</label>
+              <div className="flex items-center gap-1.5">
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => setReviewRating(n)}
+                    className="p-0.5 hover:scale-110 transition-transform"
+                    aria-label={`${n} étoiles`}
+                  >
+                    <Star className={`w-5 h-5 ${n <= reviewRating ? 'text-safran fill-safran' : 'text-encre/20'}`} />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-encre/70 mb-1">Votre commentaire</label>
+              <textarea
+                required
+                rows={3}
+                value={reviewComment}
+                onChange={(e) => setReviewComment(e.target.value)}
+                placeholder="Qualité du produit, délai de livraison, relation avec le vendeur…"
+                className="w-full rounded-card border border-encre/20 bg-brume/30 px-3 py-2 text-xs text-encre outline-none focus:border-seve"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={reviewSaving || !reviewComment.trim()}
+              className="w-full rounded-card bg-nuit hover:bg-nuit/90 text-brume font-display font-bold py-2 text-xs transition disabled:opacity-50"
+            >
+              {reviewSaving ? 'Publication…' : 'Publier mon avis'}
+            </button>
+          </form>
         </div>
       </div>
 
       {/* Verified Reviews Section */}
-      <section id="reviews-section" className="mt-8 pt-6 border-t border-encre/10 grid lg:grid-cols-[1.2fr_0.9fr] gap-6">
+      <section id="reviews-section" className="mt-5 pt-4 border-t border-encre/10">
         <div>
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center justify-between mb-2.5">
             <div>
-              <h2 className="font-display text-xl font-bold text-nuit">Avis & Retours d’Expérience</h2>
+              <h2 className="font-display text-lg font-bold text-nuit">Avis & Retours d’Expérience</h2>
               <p className="text-xs text-encre/60">Commentaires d’acheteurs ayant confirmé la livraison sous séquestre.</p>
             </div>
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-card bg-white border border-encre/10">
-              <Star className="w-4 h-4 text-safran fill-safran" />
+            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-card bg-white border border-encre/10">
+              <Star className="w-3.5 h-3.5 text-safran fill-safran" />
               <span className="font-display font-bold text-sm text-nuit tabular-nums">{avgRating.toFixed(1)}</span>
               <span className="text-xs text-encre/50">/ 5</span>
             </div>
           </div>
 
           {reviews.length === 0 ? (
-            <div className="p-6 rounded-card bg-white border border-encre/10 text-xs text-encre/60">
-              Aucun avis détaillé publié pour le moment. Soyez le premier acheteur à partager votre retour ci-contre.
+            <div className="p-4 rounded-card bg-white border border-encre/10 text-xs text-encre/60">
+              Aucun avis détaillé publié pour le moment. Soyez le premier acheteur à partager votre retour ci-dessus.
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-2">
               {reviews.map((rev) => (
-                <div key={rev.id} className="p-4 rounded-card bg-white border border-encre/10 shadow-xs">
+                <div key={rev.id} className="p-3 rounded-card bg-white border border-encre/10 shadow-xs">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <span className="font-display font-bold text-xs text-nuit">{rev.authorName}</span>
@@ -1208,8 +1329,8 @@ export function ProductDetailPage() {
                       ))}
                     </div>
                   </div>
-                  <p className="mt-2 text-xs text-encre/80 leading-relaxed">{rev.comment}</p>
-                  <p className="mt-1.5 text-[10px] font-mono text-encre/40">
+                  <p className="mt-1.5 text-xs text-encre/80 leading-snug">{rev.comment}</p>
+                  <p className="mt-1 text-[10px] font-mono text-encre/40">
                     {new Date(rev.createdAt).toLocaleDateString('fr-FR')}
                   </p>
                 </div>
@@ -1217,83 +1338,42 @@ export function ProductDetailPage() {
             </div>
           )}
         </div>
-
-        {/* Add Review Form */}
-        <form onSubmit={handleSubmitReview} className="p-6 rounded-card bg-white border border-encre/10 shadow-xs space-y-4 h-fit">
-          <h3 className="font-display font-bold text-sm text-nuit">Laisser un avis sur cette offre</h3>
-          <div>
-            <label className="block text-xs font-semibold text-encre/70 mb-1.5">Note attribuée</label>
-            <div className="flex items-center gap-2">
-              {[1, 2, 3, 4, 5].map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  onClick={() => setReviewRating(n)}
-                  className="p-1 hover:scale-110 transition-transform"
-                  aria-label={`${n} étoiles`}
-                >
-                  <Star className={`w-5 h-5 ${n <= reviewRating ? 'text-safran fill-safran' : 'text-encre/20'}`} />
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-encre/70 mb-1.5">Votre commentaire</label>
-            <textarea
-              required
-              rows={3}
-              value={reviewComment}
-              onChange={(e) => setReviewComment(e.target.value)}
-              placeholder="Qualité du produit, délai de livraison, relation avec le vendeur…"
-              className="w-full rounded-card border border-encre/20 bg-brume/30 px-3.5 py-2.5 text-xs text-encre outline-none focus:border-seve"
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={reviewSaving || !reviewComment.trim()}
-            className="w-full rounded-card bg-nuit hover:bg-nuit/90 text-brume font-display font-bold py-2.5 text-xs transition disabled:opacity-50"
-          >
-            {reviewSaving ? 'Publication…' : 'Publier mon avis'}
-          </button>
-        </form>
       </section>
 
       {/* Discussion & Negotiation Modal */}
       {negotiationOpen && (
-        <div className="fixed inset-0 bg-nuit/75 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-card max-w-lg w-full p-6 shadow-2xl border border-encre/10 relative max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 bg-nuit/75 backdrop-blur-xs flex items-center justify-center z-50 p-3">
+          <div className="bg-white rounded-card max-w-lg w-full p-4 sm:p-5 shadow-2xl border border-encre/10 relative max-h-[90vh] overflow-y-auto">
             <button
               onClick={() => setNegotiationOpen(false)}
-              className="absolute top-4 right-4 text-encre/40 hover:text-encre p-1"
+              className="absolute top-3 right-3 text-encre/40 hover:text-encre p-1"
             >
               <X className="w-5 h-5" />
             </button>
 
-            <div className="flex items-center gap-2 text-xs font-semibold text-seve uppercase tracking-wider mb-2">
-              <span className="px-3 py-1 rounded-full bg-seve/10 border border-seve/25 text-seve flex items-center gap-1.5 font-bold text-[10px]">
+            <div className="flex items-center gap-2 text-xs font-semibold text-seve uppercase tracking-wider mb-1.5">
+              <span className="px-2.5 py-0.5 rounded-full bg-seve/10 border border-seve/25 text-seve flex items-center gap-1.5 font-bold text-[10px]">
                 <Handshake className="w-3.5 h-3.5 text-seve" />
                 <span>Négociation Directe Produit & Transport</span>
               </span>
             </div>
 
-            <h3 className="text-lg font-bold text-nuit font-display">
+            <h3 className="text-base sm:text-lg font-bold text-nuit font-display">
               Discuter avec {product.store.storeName}
             </h3>
-            <p className="text-xs text-encre/60 mt-1">
+            <p className="text-xs text-encre/60 mt-0.5">
               Concluez un accord sur-mesure sur le prix de l’article et le mode d’expédition selon vos besoins.
             </p>
 
             {negotiationSuccess && (
-              <div className="mt-4 p-3.5 rounded-card bg-seve/10 border border-seve/30 text-xs font-medium text-seve flex items-center gap-2">
+              <div className="mt-3 p-2.5 rounded-card bg-seve/10 border border-seve/30 text-xs font-medium text-seve flex items-center gap-2">
                 <Check className="w-4 h-4 text-seve shrink-0" />
                 <span>{negotiationSuccess}</span>
               </div>
             )}
 
-            <form onSubmit={handleSendNegotiation} className="mt-5 space-y-4 text-xs">
-              <div className="p-3.5 rounded-card bg-brume/70 border border-encre/10 space-y-3">
+            <form onSubmit={handleSendNegotiation} className="mt-3 space-y-2.5 text-xs">
+              <div className="p-2.5 rounded-card bg-brume/70 border border-encre/10 space-y-2">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-display font-bold text-nuit flex items-center gap-1.5">
                     <Package className="w-3.5 h-3.5 text-seve" />
@@ -1323,8 +1403,8 @@ export function ProductDetailPage() {
                       <span className="absolute left-3 top-2 font-mono text-encre/40 font-bold">$</span>
                       <input
                         type="number"
-                        step="0.5"
-                        min={1}
+                        step="0.01"
+                        min={0.01}
                         value={targetPrice}
                         onChange={(e) => setTargetPrice(Number(e.target.value))}
                         className="w-full pl-7 pr-3 py-2 rounded-card border border-encre/20 font-display font-bold text-xs outline-none focus:border-seve bg-white text-encre"
@@ -1335,7 +1415,7 @@ export function ProductDetailPage() {
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-card bg-brume/70 border border-encre/10 space-y-3">
+              <div className="p-2.5 rounded-card bg-brume/70 border border-encre/10 space-y-2">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-display font-bold text-nuit flex items-center gap-1.5">
                     <Truck className="w-3.5 h-3.5 text-seve" />
@@ -1377,7 +1457,7 @@ export function ProductDetailPage() {
                       <span className="absolute left-3 top-2 font-mono text-encre/40 font-bold">$</span>
                       <input
                         type="number"
-                        step="0.5"
+                        step="0.01"
                         min={0}
                         value={targetDeliveryFee}
                         onChange={(e) => setTargetDeliveryFee(Math.max(0, Number(e.target.value)))}

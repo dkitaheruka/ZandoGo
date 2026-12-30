@@ -1,7 +1,8 @@
 import { Body, Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { PaymentMethodCode, RoleName } from '@prisma/client';
-import { IsEnum, IsOptional, IsString, MaxLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsEnum, IsNumber, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { AuthenticatedUser, CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -20,6 +21,15 @@ class PayOrderDto {
   phoneNumber?: string;
 }
 
+class ReconcileExpiredOrdersDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  @Max(720)
+  maxAgeHours?: number;
+}
+
 @UseGuards(JwtAuthGuard)
 @Controller('orders')
 export class OrdersController {
@@ -29,6 +39,16 @@ export class OrdersController {
   @Post('checkout')
   checkout(@CurrentUser() user: AuthenticatedUser, @Body() dto: CheckoutDto) {
     return this.orders.checkout(user, dto);
+  }
+
+  @UseGuards(RolesGuard)
+  @Roles(RoleName.ADMIN, RoleName.SUPER_ADMIN)
+  @Post('reconcile-expired')
+  reconcileExpired(
+    @CurrentUser() admin: AuthenticatedUser,
+    @Body() dto: ReconcileExpiredOrdersDto,
+  ) {
+    return this.orders.releaseExpiredPendingOrders(admin, dto.maxAgeHours);
   }
 
   @Get()

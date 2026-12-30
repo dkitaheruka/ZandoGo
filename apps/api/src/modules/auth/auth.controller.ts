@@ -20,11 +20,24 @@ import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { JwtRefreshGuard } from './guards/jwt-refresh.guard';
 import { CurrentUser, AuthenticatedUser } from './decorators/current-user.decorator';
 
-const REFRESH_COOKIE_OPTIONS = {
+function parseDurationMs(value: string | undefined, fallback: string): number {
+  const duration = value ?? fallback;
+  const match = /^(\d+)(s|m|h|d)$/.exec(duration);
+  if (!match) return 365 * 24 * 60 * 60 * 1000;
+  const units: Record<string, number> = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
+  return Number(match[1]) * units[match[2]];
+}
+
+const CLEAR_REFRESH_COOKIE_OPTIONS = {
   httpOnly: true,
   secure: process.env.NODE_ENV === 'production',
   sameSite: 'strict' as const,
   path: '/api/auth',
+};
+
+const REFRESH_COOKIE_OPTIONS = {
+  ...CLEAR_REFRESH_COOKIE_OPTIONS,
+  maxAge: parseDurationMs(process.env.JWT_REFRESH_EXPIRES_IN, '365d'),
 };
 
 /**
@@ -98,7 +111,7 @@ export class AuthController {
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   async logout(@Res({ passthrough: true }) res: Response) {
-    res.clearCookie('refresh_token', REFRESH_COOKIE_OPTIONS);
+    res.clearCookie('refresh_token', CLEAR_REFRESH_COOKIE_OPTIONS);
     return { success: true };
   }
 

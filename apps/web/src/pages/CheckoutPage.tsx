@@ -17,6 +17,7 @@ import {
   Pencil,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { formatExactUsd } from '../lib/money';
 import { buildFallbackInvoiceFromOrder, downloadOfficialInvoicePdf } from '../lib/invoice-pdf';
 import { useStore } from '../lib/store-context';
 import { useAuth } from '../lib/auth-context';
@@ -74,6 +75,17 @@ export function CheckoutPage() {
   const [deliveryOptions, setDeliveryOptions] = useState<any[]>([]);
   const [selectedDeliveryId, setSelectedDeliveryId] = useState<string>('del-opt-express');
   const [vendorMayChooseAgent, setVendorMayChooseAgent] = useState(false);
+  const [vendorDeliveryPricing, setVendorDeliveryPricing] = useState<{
+    hasFixedVendorFee: boolean;
+    fixedFeeUsd: number | null;
+    negotiableWithClient: boolean;
+    hasDefaultAgent: boolean;
+  }>({
+    hasFixedVendorFee: false,
+    fixedFeeUsd: null,
+    negotiableWithClient: true,
+    hasDefaultAgent: false,
+  });
 
   // Post-payment metadata (opérateur Mobile Money / Carte, USSD, notifications SMS et téléchargements numériques)
   const [paymentRef, setPaymentRef] = useState<string | null>(null);
@@ -103,6 +115,13 @@ export function CheckoutPage() {
   const [editRefPoint, setEditRefPoint] = useState('');
   const [editEmail, setEditEmail] = useState('');
   const [editSaving, setEditSaving] = useState(false);
+  const [newAddressDraft, setNewAddressDraft] = useState({
+    commune: '',
+    quartier: '',
+    referencePoint: '',
+    email: user?.email || '',
+    coords: null as { lat: number; lng: number } | null,
+  });
 
   const detectedOp = detectOperatorFromPhone(phoneNumber);
 
@@ -139,9 +158,69 @@ export function CheckoutPage() {
       .catch(() => {});
   }, []);
 
+  useEffect(() => {
+    const storeIds = Array.from(
+      new Set(
+        cartItems
+          .filter((it) => it.variant?.product?.productType !== 'DIGITAL')
+          .map((it) => it.variant?.product?.store?.id)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
+    if (storeIds.length === 0) {
+      setVendorDeliveryPricing({
+        hasFixedVendorFee: false,
+        fixedFeeUsd: null,
+        negotiableWithClient: true,
+        hasDefaultAgent: false,
+      });
+      return;
+    }
+    let active = true;
+    Promise.all(
+      storeIds.map((sid) =>
+        api
+          .get<{
+            deliveryConfig?: {
+              hasDefaultAgent?: boolean;
+              fixedFeeUsd?: number | null;
+              negotiableWithClient?: boolean;
+            };
+          }>(`/vendors/stores/${sid}`)
+          .then(({ data }) => data?.deliveryConfig ?? null)
+          .catch(() => null),
+      ),
+    ).then((configs) => {
+      if (!active) return;
+      const allFixed = configs.length > 0 && configs.every((c) => c && c.fixedFeeUsd !== null && c.fixedFeeUsd !== undefined);
+      const allHaveDefaultAgent = configs.length > 0 && configs.every((c) => Boolean(c?.hasDefaultAgent));
+      const fixedTotalCents = allFixed
+        ? configs.reduce((acc, c) => acc + Math.round(Number(c!.fixedFeeUsd) * 100), 0)
+        : 0;
+      setVendorDeliveryPricing({
+        hasFixedVendorFee: allFixed,
+        fixedFeeUsd: allFixed ? fixedTotalCents / 100 : null,
+        negotiableWithClient: allFixed ? configs.some((c) => Boolean(c?.negotiableWithClient)) : true,
+        hasDefaultAgent: allHaveDefaultAgent,
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [cartItems]);
+
   const selectedDelivery = deliveryOptions.find((d) => d.id === selectedDeliveryId) || deliveryOptions[0];
+  const isClickAndCollect = selectedDeliveryId === 'CLICK_AND_COLLECT';
+  const activeVendorFixedFee =
+    !onlyDigitalInCart && !isClickAndCollect && vendorDeliveryPricing.hasFixedVendorFee
+      ? vendorDeliveryPricing.fixedFeeUsd
+      : null;
   const initialDeliveryFee = onlyDigitalInCart
     ? 0
+    : activeVendorFixedFee !== null
+    ? currency === 'CDF'
+      ? Math.round(activeVendorFixedFee * exchangeRate)
+      : activeVendorFixedFee
     : currency === 'CDF'
     ? selectedDelivery?.feeCdf || 0
     : selectedDelivery?.feeUsd || 0;
@@ -152,19 +231,22 @@ export function CheckoutPage() {
     setLookupBusy(true);
     setLookupNotice(null);
     try {
-      const { data } = await api.get<Address[]>('/users/me/addresses/by-email', { params: { email } });
-      if (data && data.length > 0) {
+      const { data } = await api.get<Address[] | { addresses?: Address[] }>('/users/me/addresses/by-email', {
+        params: { email },
+      });
+      const recoveredList = Array.isArray(data) ? data : data?.addresses ?? [];
+      if (recoveredList.length > 0) {
         setAddresses((prev) => {
           const map = new Map<string, Address>();
-          data.forEach((a) => map.set(a.id, a));
+          recoveredList.forEach((a) => map.set(a.id, a));
           prev.forEach((a) => {
             if (!map.has(a.id)) map.set(a.id, a);
           });
           return Array.from(map.values());
         });
-        setAddressId(data[0].id);
+        setAddressId(recoveredList[0].id);
         setShowNewAddress(false);
-        setLookupNotice(`${data.length} adresse(s) retrouvée(s) pour ${email}. Vous pouvez la sélectionner ou la modifier.`);
+        setLookupNotice(`${recoveredList.length} adresse(s) retrouvée(s) pour ${email}. Vous pouvez la sélectionner ou la modifier.`);
       } else {
         setLookupNotice(`Aucune adresse enregistrée trouvée pour ${email}.`);
       }
@@ -209,7 +291,41 @@ export function CheckoutPage() {
   const exactDebitedTotal = Number((orderTotal + txFeeAmount).toFixed(2));
 
   async function handleConfirmAddress() {
-    if (!onlyDigitalInCart && !addressId) {
+    let targetAddressId = addressId;
+    if (!onlyDigitalInCart && showNewAddress) {
+      const commune = newAddressDraft.commune.trim();
+      const quartier = newAddressDraft.quartier.trim();
+      if (!commune || !quartier) {
+        if (!targetAddressId) {
+          setMessage('Indiquez au moins la commune et le quartier dans le formulaire d’adresse ci-dessus.');
+          return;
+        }
+      } else {
+        setLoading(true);
+        setMessage(null);
+        try {
+          const coords = newAddressDraft.coords || { lat: -1.6741, lng: 29.2285 };
+          const { data: createdAddr } = await api.post<Address>('/users/me/addresses', {
+            commune,
+            quartier,
+            referencePoint: newAddressDraft.referencePoint.trim(),
+            email: newAddressDraft.email.trim() || undefined,
+            latitude: coords.lat,
+            longitude: coords.lng,
+            isDefault: true,
+          });
+          setAddresses((prev) => [createdAddr, ...prev]);
+          setAddressId(createdAddr.id);
+          setShowNewAddress(false);
+          targetAddressId = createdAddr.id;
+        } catch {
+          setMessage("Impossible d'enregistrer votre adresse. Vérifiez les champs puis réessayez.");
+          setLoading(false);
+          return;
+        }
+      }
+    }
+    if (!onlyDigitalInCart && !targetAddressId) {
       setMessage('Sélectionnez ou créez une adresse de livraison.');
       return;
     }
@@ -217,7 +333,7 @@ export function CheckoutPage() {
     setMessage(null);
     try {
       const { data } = await api.post('/orders/checkout', {
-        deliveryAddressId: onlyDigitalInCart ? undefined : addressId,
+        deliveryAddressId: onlyDigitalInCart ? undefined : targetAddressId,
         currency,
         deliveryOptionId: onlyDigitalInCart ? undefined : selectedDeliveryId,
         vendorMayChooseAgent:
@@ -229,6 +345,20 @@ export function CheckoutPage() {
       setOrderDeliveryFee(Number(data.deliveryFee || 0));
       setNoDeliveryNeeded(Boolean(data.noDeliveryNeeded));
       setDeliveryConvId(data.deliveryConversationId || null);
+      if (data.deliveryPricing) {
+        setVendorDeliveryPricing({
+          hasFixedVendorFee: Boolean(data.deliveryPricing.hasFixedVendorFee),
+          fixedFeeUsd:
+            data.deliveryPricing.fixedFeeUsd !== null && data.deliveryPricing.fixedFeeUsd !== undefined
+              ? Number(data.deliveryPricing.fixedFeeUsd)
+              : null,
+          negotiableWithClient:
+            typeof data.deliveryPricing.negotiableWithClient === 'boolean'
+              ? data.deliveryPricing.negotiableWithClient
+              : true,
+          hasDefaultAgent: Boolean(data.deliveryPricing.hasDefaultAgent),
+        });
+      }
       if (data.distanceKm) setDistanceKm(Number(data.distanceKm));
       if (data.digitalDownloads) setDigitalDownloads(data.digitalDownloads);
       if (data.deliveryFee) {
@@ -635,16 +765,16 @@ export function CheckoutPage() {
   }
 
   return (
-    <div className="mx-auto max-w-xl px-3 py-5 sm:px-6 sm:py-10">
-      <div className="border-b border-encre/10 pb-4">
-        <p className="text-xs font-semibold tracking-wider uppercase text-seve">
+    <div className="mx-auto max-w-xl px-3 py-3 sm:px-6 sm:py-6">
+      <div className="border-b border-encre/10 pb-3">
+        <p className="text-[11px] font-semibold tracking-wider uppercase text-seve">
           Airtel Money · M-Pesa · Orange Money · MTN MoMo · Cartes & SMS
         </p>
-        <h1 className="mt-1 font-display text-3xl font-semibold text-nuit">Finaliser votre commande</h1>
+        <h1 className="mt-0.5 font-display text-2xl sm:text-3xl font-semibold text-nuit">Finaliser votre commande</h1>
       </div>
 
       {step === 'address' && (
-        <div className="mt-8 space-y-8">
+        <div className="mt-4 sm:mt-5 space-y-4 sm:space-y-5">
           {onlyDigitalInCart ? (
             <div className="p-5 rounded-card bg-seve/10 border border-seve/30 space-y-2">
               <div className="flex items-center gap-2 font-display font-bold text-nuit text-sm">
@@ -797,6 +927,7 @@ export function CheckoutPage() {
                 {showNewAddress && (
                   <NewAddressForm
                     defaultEmail={user?.email || ''}
+                    onDraftChange={setNewAddressDraft}
                     onCreated={(addr) => {
                       setAddresses((prev) => [addr, ...prev]);
                       setAddressId(addr.id);
@@ -810,52 +941,82 @@ export function CheckoutPage() {
 
               {/* Section 2: Choose Delivery Provider */}
               <div>
-                <div className="flex items-center justify-between mb-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                   <h2 className="text-sm font-display font-semibold uppercase tracking-wider text-encre/80">
-                    2. Choisissez votre mode de transport
+                    2. Mode de livraison
                   </h2>
-                  <span className="text-xs text-seve font-semibold">Tarif négociable à l’étape suivante</span>
+                  <span className="text-xs text-seve font-semibold">
+                    {activeVendorFixedFee !== null
+                      ? vendorDeliveryPricing.negotiableWithClient
+                        ? 'Tarif fixe boutique (négociable)'
+                        : 'Tarif fixe défini par la boutique'
+                      : 'Tarif négociable à l’étape suivante'}
+                  </span>
                 </div>
 
+                {activeVendorFixedFee !== null && (
+                  <div className="mb-3 rounded-card border border-seve/30 bg-seve/10 p-3 text-xs text-nuit">
+                    <p className="font-display font-bold text-seve">
+                      Tarif fixé par la boutique : ${formatExactUsd(activeVendorFixedFee)}
+                      {vendorDeliveryPricing.negotiableWithClient ? ' (négociable)' : ' (non négociable)'}
+                    </p>
+                    <p className="mt-0.5 text-encre/75">
+                      {vendorDeliveryPricing.hasDefaultAgent
+                        ? 'La boutique dispose déjà de son agent de livraison par défaut.'
+                        : 'Le vendeur applique ce tarif fixe pour l’expédition de votre commande.'}
+                    </p>
+                  </div>
+                )}
+
                 <div className="space-y-3">
-                  {deliveryOptions.map((del) => (
-                    <label
-                      key={del.id}
-                      className={`flex items-start gap-3 rounded-card border p-4 cursor-pointer transition-all ${
-                        selectedDeliveryId === del.id ? 'border-seve bg-seve/5 shadow-xs' : 'border-encre/15 bg-white'
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name="deliveryMethod"
-                        checked={selectedDeliveryId === del.id}
-                        onChange={() => {
-                          setSelectedDeliveryId(del.id);
-                          if (del.id !== 'EXPRESS_MOTO') setVendorMayChooseAgent(false);
-                        }}
-                        className="mt-1 accent-seve"
-                      />
-                      <div className="flex-1 text-sm">
-                        <div className="flex items-center justify-between">
-                          <p className="font-display font-semibold text-nuit">{del.name}</p>
-                          <p className="font-display font-bold text-nuit tabular-nums">
-                            {del.feeUsd === 0
-                              ? 'Gratuit'
-                              : currency === 'CDF'
-                              ? `${del.feeCdf.toLocaleString('fr-FR')} CDF`
-                              : `${del.feeUsd.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} $`}
+                  {deliveryOptions.map((del) => {
+                    const useVendorPrice =
+                      vendorDeliveryPricing.hasFixedVendorFee &&
+                      vendorDeliveryPricing.fixedFeeUsd !== null &&
+                      del.id !== 'CLICK_AND_COLLECT';
+                    const displayUsd = useVendorPrice ? (vendorDeliveryPricing.fixedFeeUsd as number) : del.feeUsd;
+                    const displayCdf = useVendorPrice
+                      ? Math.round((vendorDeliveryPricing.fixedFeeUsd as number) * exchangeRate)
+                      : del.feeCdf;
+                    return (
+                      <label
+                        key={del.id}
+                        className={`flex items-start gap-3 rounded-card border p-4 cursor-pointer transition-all ${
+                          selectedDeliveryId === del.id ? 'border-seve bg-seve/5 shadow-xs' : 'border-encre/15 bg-white'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="deliveryMethod"
+                          checked={selectedDeliveryId === del.id}
+                          onChange={() => {
+                            setSelectedDeliveryId(del.id);
+                            if (del.id !== 'EXPRESS_MOTO') setVendorMayChooseAgent(false);
+                          }}
+                          className="mt-1 accent-seve"
+                        />
+                        <div className="flex-1 text-sm">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="font-display font-semibold text-nuit">{del.name}</p>
+                            <p className="font-display font-bold text-nuit tabular-nums">
+                              {displayUsd === 0
+                                ? 'Gratuit'
+                                : currency === 'CDF'
+                                ? `${displayCdf.toLocaleString('fr-FR')} CDF`
+                                : `${formatExactUsd(displayUsd)} $`}
+                            </p>
+                          </div>
+                          <p className="text-xs text-seve mt-1 font-medium inline-flex items-center gap-1">
+                            <Clock className="w-3.5 h-3.5" />
+                            <span>{useVendorPrice ? 'Tarif boutique appliqué' : del.estimatedTime}</span>
                           </p>
+                          <p className="text-xs text-encre/70 mt-1 leading-snug">{del.description}</p>
                         </div>
-                        <p className="text-xs text-seve mt-1 font-medium inline-flex items-center gap-1">
-                          <Clock className="w-3.5 h-3.5" />
-                          <span>{del.estimatedTime}</span>
-                        </p>
-                        <p className="text-xs text-encre/70 mt-1 leading-snug">{del.description}</p>
-                      </div>
-                    </label>
-                  ))}
+                      </label>
+                    );
+                  })}
                 </div>
-                {selectedDeliveryId === 'EXPRESS_MOTO' && (
+                {selectedDeliveryId === 'EXPRESS_MOTO' && !vendorDeliveryPricing.hasDefaultAgent && (
                   <label className="mt-3 flex items-start gap-3 rounded-card border border-encre/15 bg-white p-4 text-sm">
                     <input
                       type="checkbox"
@@ -909,13 +1070,15 @@ export function CheckoutPage() {
           {message && <p className="text-xs text-wax font-medium">{message}</p>}
 
           <button
+            type="button"
             onClick={handleConfirmAddress}
-            disabled={loading || (!onlyDigitalInCart && (addressesLoading || !addressId))}
-            className="w-full rounded-card bg-seve text-brume font-display font-bold py-3.5 text-sm hover:bg-seve/90 transition-colors disabled:opacity-60 shadow-xs"
+            disabled={loading || (!onlyDigitalInCart && addressesLoading)}
+            className="w-full rounded-card bg-seve text-brume font-display font-bold py-3 text-sm hover:bg-seve/90 transition-colors disabled:opacity-60 shadow-xs"
           >
             {loading
               ? 'Préparation de la commande…'
-              : onlyDigitalInCart
+              : onlyDigitalInCart ||
+                (activeVendorFixedFee !== null && !vendorDeliveryPricing.negotiableWithClient)
               ? 'Valider et passer au paiement →'
               : 'Continuer (Négocier livraison & Payer) →'}
           </button>
@@ -923,7 +1086,7 @@ export function CheckoutPage() {
       )}
 
       {step === 'payment' && (
-        <div className="mt-8 space-y-6">
+        <div className="mt-4 sm:mt-5 space-y-4">
           {/* Order Summary Card with Transparent 3.5% Transaction Fee & Exact Debited Total */}
           <div className="p-5 rounded-card bg-white border border-encre/15 text-sm shadow-xs space-y-3">
             <div className="flex items-start justify-between gap-4">
@@ -971,7 +1134,9 @@ export function CheckoutPage() {
                     <span>Optionnel — Avant paiement</span>
                   </span>
                   <h3 className="font-display font-bold text-sm text-brume mt-0.5">
-                    Discuter le prix de livraison & définir la destination Maps
+                    {vendorDeliveryPricing.hasFixedVendorFee && !vendorDeliveryPricing.negotiableWithClient
+                      ? 'Définir votre destination Google Maps'
+                      : 'Discuter le prix de livraison & définir la destination Maps'}
                   </h3>
                 </div>
                 <button
@@ -1012,50 +1177,70 @@ export function CheckoutPage() {
                 </div>
               </div>
 
-              {/* Propose or Agree Delivery Fee */}
-              <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2.5 text-xs">
-                <p className="font-semibold text-brume flex items-center gap-1.5">
-                  <Handshake className="w-3.5 h-3.5 text-safran" />
-                  <span>2. Proposer un tarif de livraison abordable ($ USD)</span>
-                </p>
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative w-28">
-                    <span className="absolute left-2.5 top-1.5 font-mono text-safran font-bold">$</span>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="1"
-                      value={proposedDeliveryUsd}
-                      onChange={(e) => setProposedDeliveryUsd(e.target.value)}
-                      className="w-full pl-6 pr-2 py-1.5 rounded-lg bg-white/10 border border-white/15 text-xs font-display font-bold text-brume outline-none focus:border-safran"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    disabled={negotiationBusy}
-                    onClick={() => handleProposeDeliveryFee('PROPOSE')}
-                    className="px-3 py-1.5 rounded-lg bg-safran text-nuit font-display font-bold text-xs hover:bg-safran/90 transition"
-                  >
-                    Proposer au livreur
-                  </button>
-                  <button
-                    type="button"
-                    disabled={negotiationBusy}
-                    onClick={() => handleProposeDeliveryFee('ACCEPT')}
-                    className="px-3 py-1.5 rounded-lg bg-white/15 text-brume font-semibold text-xs hover:bg-white/25 transition"
-                  >
-                    Valider ce tarif
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigate('/chat', { state: { conversationId: deliveryConvId } })}
-                    className="inline-flex items-center gap-1 text-safran hover:underline text-xs font-semibold ml-auto"
-                  >
-                    <MessageSquare className="w-3.5 h-3.5" />
-                    <span>Ouvrir le chat</span>
-                  </button>
+              {/* Propose or Agree Delivery Fee (or fixed non-negotiable notice) */}
+              {vendorDeliveryPricing.hasFixedVendorFee && !vendorDeliveryPricing.negotiableWithClient ? (
+                <div className="p-3 rounded-xl bg-seve/20 border border-seve/40 space-y-1 text-xs">
+                  <p className="font-semibold text-brume flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-safran" />
+                    <span>
+                      Tarif fixe défini par la boutique : ${formatExactUsd(orderDeliveryFee)} (non négociable)
+                    </span>
+                  </p>
+                  <p className="text-[11px] text-brume/75">
+                    {vendorDeliveryPricing.hasDefaultAgent
+                      ? 'La boutique assignera directement son livreur par défaut après paiement.'
+                      : 'Aucun choix de livreur ni négociation de prix n’est nécessaire.'}
+                  </p>
                 </div>
-              </div>
+              ) : (
+                <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2.5 text-xs">
+                  <p className="font-semibold text-brume flex items-center gap-1.5">
+                    <Handshake className="w-3.5 h-3.5 text-safran" />
+                    <span>
+                      {vendorDeliveryPricing.hasFixedVendorFee
+                        ? `2. Tarif fixe boutique : $${formatExactUsd(orderDeliveryFee)} — négociable avec le client`
+                        : '2. Proposer un tarif de livraison abordable ($ USD)'}
+                    </span>
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative w-28">
+                      <span className="absolute left-2.5 top-1.5 font-mono text-safran font-bold">$</span>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="1"
+                        value={proposedDeliveryUsd}
+                        onChange={(e) => setProposedDeliveryUsd(e.target.value)}
+                        className="w-full pl-6 pr-2 py-1.5 rounded-lg bg-white/10 border border-white/15 text-xs font-display font-bold text-brume outline-none focus:border-safran"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={negotiationBusy}
+                      onClick={() => handleProposeDeliveryFee('PROPOSE')}
+                      className="px-3 py-1.5 rounded-lg bg-safran text-nuit font-display font-bold text-xs hover:bg-safran/90 transition"
+                    >
+                      Proposer au livreur
+                    </button>
+                    <button
+                      type="button"
+                      disabled={negotiationBusy}
+                      onClick={() => handleProposeDeliveryFee('ACCEPT')}
+                      className="px-3 py-1.5 rounded-lg bg-white/15 text-brume font-semibold text-xs hover:bg-white/25 transition"
+                    >
+                      Valider ce tarif
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/chat', { state: { conversationId: deliveryConvId } })}
+                      className="inline-flex items-center gap-1 text-safran hover:underline text-xs font-semibold ml-auto"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>Ouvrir le chat</span>
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {negotiationStatusText && (
                 <p className="text-[11px] text-safran font-medium bg-safran/15 border border-safran/30 px-3 py-2 rounded-lg">
@@ -1079,7 +1264,11 @@ export function CheckoutPage() {
             {clientSecret === null && (
               <PaymentMethodSelector
                 value={method}
-                onChange={setMethod}
+                onChange={(nextMethod) => {
+                  setMethod(nextMethod);
+                  setPaymentPending(false);
+                  setMessage(null);
+                }}
                 includeCash={!noDeliveryNeeded}
                 autoDetectedCode={detectedOp}
               />
@@ -1087,7 +1276,7 @@ export function CheckoutPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-encre/70 mb-1.5">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-encre/70 mb-1">
               Numéro Mobile (+243 / +250) pour validation et notifications SMS
             </label>
             <input
@@ -1096,13 +1285,14 @@ export function CheckoutPage() {
               onChange={(e) => {
                 const nextPhone = e.target.value;
                 setPhoneNumber(nextPhone);
+                setPaymentPending(false);
                 const autoOp = detectOperatorFromPhone(nextPhone);
                 if (autoOp && method !== 'CARD_STRIPE' && method !== 'CASH_ON_DELIVERY') {
                   setMethod(autoOp);
                 }
               }}
               placeholder="+243 820 001 122"
-              className="w-full rounded-card border border-encre/20 bg-white px-4 py-2.5 text-sm outline-none focus:border-seve font-mono text-encre"
+              className="w-full rounded-card border border-encre/20 bg-white px-3.5 py-2 text-sm outline-none focus:border-seve font-mono text-encre"
             />
             {detectedOp && (
               <p className="mt-1.5 text-[11px] text-seve font-medium">
@@ -1140,11 +1330,19 @@ export function CheckoutPage() {
 
 function NewAddressForm({
   defaultEmail = '',
+  onDraftChange,
   onCreated,
   onCancel,
   canCancel,
 }: {
   defaultEmail?: string;
+  onDraftChange?: (draft: {
+    commune: string;
+    quartier: string;
+    referencePoint: string;
+    email: string;
+    coords: { lat: number; lng: number } | null;
+  }) => void;
   onCreated: (addr: Address) => void;
   onCancel: () => void;
   canCancel: boolean;
@@ -1157,6 +1355,10 @@ function NewAddressForm({
   const [locating, setLocating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    onDraftChange?.({ commune, quartier, referencePoint, email, coords });
+  }, [commune, quartier, referencePoint, email, coords, onDraftChange]);
 
   function useCurrentPosition() {
     setLocating(true);

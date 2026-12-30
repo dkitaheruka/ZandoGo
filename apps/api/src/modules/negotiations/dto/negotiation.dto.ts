@@ -1,3 +1,4 @@
+import { Type } from 'class-transformer';
 import { IsNumber, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator';
 
 export class CreateNegotiationDto {
@@ -9,10 +10,12 @@ export class CreateNegotiationDto {
   storeId?: string;
 
   @IsOptional()
+  @Type(() => Number)
   @IsNumber()
   @Min(1)
   requestedQty?: number;
 
+  @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0.01)
   requestedPriceUsd: number;
@@ -23,6 +26,7 @@ export class CreateNegotiationDto {
   transportMode?: string;
 
   @IsOptional()
+  @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   requestedDeliveryFeeUsd?: number;
@@ -40,6 +44,7 @@ export class CreateNegotiationDto {
 
 export class UpdateNegotiationDto {
   @IsOptional()
+  @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0.01)
   agreedPriceUsd?: number;

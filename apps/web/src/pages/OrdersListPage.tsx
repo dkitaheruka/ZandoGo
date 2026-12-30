@@ -204,9 +204,8 @@ export function OrdersListPage() {
         orderId: order.id,
         orderNumber: order.orderNumber,
         storeId: 'store-logistics',
-        storeName: 'Patrick Muhindo · Coursier Moto Goma (Avant paiement)',
+        storeName: 'Coursier / Livraison ZandoGo',
         productTitle: `Livraison ${order.orderNumber}`,
-        productImage: '/src/assets/images/express_courier_moto_1794397998233.jpg',
         productPriceUsd: order.deliveryFee ?? 3.5,
       });
       navigate('/chat', { state: { conversationId: data.id } });
@@ -354,7 +353,7 @@ export function OrdersListPage() {
   const paidCount = orders.filter((o) => o.status !== 'PENDING_PAYMENT' && o.isPaid !== false && o.status !== 'COMPLETED').length;
 
   return (
-    <div className="mx-auto max-w-5xl px-3 py-4 sm:px-6 sm:py-8">
+    <div className="mx-auto max-w-5xl px-3 py-3 sm:px-6 sm:py-5">
       {/* Page Title */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-encre/10 pb-6">
         <div>

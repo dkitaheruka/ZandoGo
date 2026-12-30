@@ -13,10 +13,16 @@ import { haversineDistanceKm } from '../../common/geo/haversine';
 import { CatalogService } from '../catalog/catalog.service';
 import { PaymentsService } from '../payments/payments.service';
 import { ChatService } from '../realtime/chat.service';
+import { NotificationsGateway } from '../realtime/notifications.gateway';
 import { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { CheckoutDto } from './dto/checkout.dto';
 import { UpdateSubOrderStatusDto } from './dto/update-suborder-status.dto';
 import { buildOfficialInvoicePayload, OfficialInvoicePayload } from './invoice.helpers';
+import {
+  getStoreDeliveryConfigKey,
+  parseStoreDeliveryConfig,
+  sumExactUsdAmounts,
+} from '../vendors/store-delivery-config.helper';
 
 interface SubOrderDraft {
   storeId: string;
@@ -56,6 +62,7 @@ export class OrdersService {
     private readonly catalog: CatalogService,
     private readonly payments: PaymentsService,
     private readonly chat: ChatService,
+    private readonly notifications: NotificationsGateway,
   ) {}
 
   private isOrderPaid(order: {
@@ -195,7 +202,7 @@ export class OrdersService {
     }
 
     for (const item of cart.items) {
-      if (item.variant.stockQty < item.quantity) {
+      if (item.variant.product.productType === 'PHYSICAL' && item.variant.stockQty < item.quantity) {
         throw new BadRequestException(
           `Stock insuffisant pour "${item.variant.product.title}" (${item.variant.stockQty} restant(s))`,
         );
@@ -257,10 +264,44 @@ export class OrdersService {
     }
 
     const deliveryOptionCode = onlyDigital ? 'DIGITAL_INSTANT' : dto.deliveryOptionId || 'EXPRESS_MOTO';
+
+    let hasFixedVendorFee = false;
+    let negotiableWithClient = true;
+    let hasDefaultAgent = false;
+    let fixedVendorFees: number[] = [];
+
+    if (!onlyDigital && deliveryOptionCode !== 'CLICK_AND_COLLECT') {
+      const physicalStoreIds = Array.from(itemsByStore.entries())
+        .filter(([, items]) => items.some((it) => it.variant.product.productType !== 'DIGITAL'))
+        .map(([storeId]) => storeId);
+
+      if (physicalStoreIds.length > 0) {
+        const configRows = await this.prisma.platformSetting.findMany({
+          where: { key: { in: physicalStoreIds.map(getStoreDeliveryConfigKey) } },
+          select: { key: true, value: true },
+        });
+        const configMap = new Map(
+          configRows.map((row) => [
+            row.key.slice('store_delivery_config:'.length),
+            parseStoreDeliveryConfig(row.value),
+          ]),
+        );
+        const configs = physicalStoreIds.map((id) => configMap.get(id) ?? parseStoreDeliveryConfig(null));
+        hasFixedVendorFee = configs.every((cfg) => cfg.fixedFeeUsd !== null);
+        hasDefaultAgent = configs.every((cfg) => Boolean(cfg.defaultAgentId));
+        if (hasFixedVendorFee) {
+          fixedVendorFees = configs.map((cfg) => cfg.fixedFeeUsd as number);
+          negotiableWithClient = configs.some((cfg) => cfg.negotiableWithClient);
+        }
+      }
+    }
+
     const shippingFee = onlyDigital
       ? 0
+      : hasFixedVendorFee
+      ? sumExactUsdAmounts(fixedVendorFees)
       : DELIVERY_FEE_BY_OPTION[deliveryOptionCode] ?? 3.5;
-    const total = Number((orderSubtotal + shippingFee).toFixed(2));
+    const total = sumExactUsdAmounts([orderSubtotal, shippingFee]);
 
     const order = await this.prisma.$transaction(async (tx) => {
       const created = await tx.order.create({
@@ -297,11 +338,21 @@ export class OrdersService {
       });
 
       for (const item of cart.items) {
-        const variant = await tx.productVariant.update({
-          where: { id: item.productVariantId },
+        if (item.variant.product.productType !== 'PHYSICAL') continue;
+        const reserved = await tx.productVariant.updateMany({
+          where: { id: item.productVariantId, stockQty: { gte: item.quantity } },
           data: { stockQty: { decrement: item.quantity } },
+        });
+        if (reserved.count === 0) {
+          throw new BadRequestException(
+            `Stock insuffisant pour "${item.variant.product.title}" (stock modifié entre-temps)`,
+          );
+        }
+        const variant = await tx.productVariant.findUnique({
+          where: { id: item.productVariantId },
           select: { stockQty: true },
         });
+        const afterQty = variant?.stockQty ?? 0;
         await tx.productStockMovement.create({
           data: {
             productId: item.variant.productId,
@@ -309,8 +360,8 @@ export class OrdersService {
             actorUserId: user.id,
             movementType: 'ORDER_RESERVED',
             quantityDelta: -item.quantity,
-            quantityBefore: variant.stockQty + item.quantity,
-            quantityAfter: variant.stockQty,
+            quantityBefore: afterQty + item.quantity,
+            quantityAfter: afterQty,
             referenceId: created.id,
             note: `Stock réservé pour la commande ${created.orderNumber}`,
           },
@@ -329,6 +380,29 @@ export class OrdersService {
       entityId: order.id,
       afterState: { orderNumber, total, subOrdersCount: order.subOrders.length },
     });
+
+    const orderCurrency = order.currency || dto.currency || 'USD';
+    for (const so of order.subOrders) {
+      await this.notifications.notifyStoreOperators(
+        so.storeId,
+        {
+          type: 'order.created',
+          title: `Nouvelle commande · ${order.orderNumber}`,
+          body: `${so.store.storeName} : sous-commande de ${String(so.subtotal)} ${orderCurrency} (${so.items.length} article${so.items.length > 1 ? 's' : ''}).`,
+          data: { orderId: order.id, orderNumber: order.orderNumber, subOrderId: so.id, storeId: so.storeId },
+        },
+        user.id,
+      );
+    }
+    await this.notifications.notifyAdmins(
+      {
+        type: 'order.created',
+        title: `Nouvelle commande · ${order.orderNumber}`,
+        body: `Montant : ${String(order.total)} ${orderCurrency} (${order.subOrders.length} boutique${order.subOrders.length > 1 ? 's' : ''}).`,
+        data: { orderId: order.id, orderNumber: order.orderNumber },
+      },
+      user.id,
+    );
 
     let deliveryConversationId: string | undefined;
     let distanceKm: number | undefined;
@@ -353,13 +427,19 @@ export class OrdersService {
       }
     }
 
-    return {
+      return {
       ...order,
       orderId: order.id,
       deliveryFee: shippingFee,
       noDeliveryNeeded: onlyDigital,
       deliveryConversationId,
       distanceKm,
+      deliveryPricing: {
+        hasFixedVendorFee,
+        fixedFeeUsd: hasFixedVendorFee ? shippingFee : null,
+        negotiableWithClient,
+        hasDefaultAgent,
+      },
       digitalDownloads: [],
     };
   }
@@ -793,6 +873,113 @@ export class OrdersService {
       return so;
     });
 
+    await this.notifications.notifyUser({
+      userId: subOrder.order.customerId,
+      type: 'order.suborder_status',
+      title: `Commande ${subOrder.order.orderNumber} · ${dto.status}`,
+      body: `${subOrder.store.storeName} a mis à jour votre commande : ${dto.status}${dto.note ? ` — ${dto.note}` : ''}.`,
+      data: { orderId: subOrder.orderId, orderNumber: subOrder.order.orderNumber, subOrderId },
+    }).catch(() => {});
+
     return updated;
+  }
+
+  /**
+   * Libère le stock des commandes PENDING_PAYMENT expirées sans aucune
+   * transaction Mobile Money / Carte en cours (PENDING) ou réussie (SUCCESS).
+   */
+  async releaseExpiredPendingOrders(admin: AuthenticatedUser, maxAgeHours = 24) {
+    const safeHours = Math.max(1, Math.min(720, Math.floor(Number(maxAgeHours) || 24)));
+    const cutoff = new Date(Date.now() - safeHours * 60 * 60 * 1000);
+
+    const staleOrders = await this.prisma.order.findMany({
+      where: {
+        status: 'PENDING_PAYMENT',
+        createdAt: { lt: cutoff },
+        paymentTransactions: { none: { status: { in: ['PENDING', 'SUCCESS'] } } },
+      },
+      include: {
+        subOrders: {
+          include: {
+            items: {
+              include: {
+                variant: { include: { product: { select: { id: true, productType: true } } } },
+              },
+            },
+          },
+        },
+      },
+      take: 100,
+    });
+
+    const cancelledOrderNumbers: string[] = [];
+    let restoredUnits = 0;
+
+    for (const order of staleOrders) {
+      const done = await this.prisma.$transaction(async (tx) => {
+        const transitioned = await tx.order.updateMany({
+          where: { id: order.id, status: 'PENDING_PAYMENT' },
+          data: { status: 'CANCELLED' },
+        });
+        if (transitioned.count === 0) return false;
+
+        for (const so of order.subOrders) {
+          for (const item of so.items) {
+            if (item.variant.product.productType !== 'PHYSICAL') continue;
+            const updatedVariant = await tx.productVariant.update({
+              where: { id: item.productVariantId },
+              data: { stockQty: { increment: item.quantity } },
+              select: { stockQty: true },
+            });
+            restoredUnits += item.quantity;
+            await tx.productStockMovement.create({
+              data: {
+                productId: item.variant.productId,
+                variantId: item.productVariantId,
+                actorUserId: admin.id,
+                movementType: 'ORDER_CANCELLED',
+                quantityDelta: item.quantity,
+                quantityBefore: updatedVariant.stockQty - item.quantity,
+                quantityAfter: updatedVariant.stockQty,
+                referenceId: order.id,
+                note: `Stock libéré (commande expirée ${order.orderNumber})`,
+              },
+            });
+          }
+        }
+
+        await tx.orderStatusHistory.create({
+          data: {
+            orderId: order.id,
+            fromStatus: 'PENDING_PAYMENT',
+            toStatus: 'CANCELLED',
+            changedByUserId: admin.id,
+            note: `Expiration après ${safeHours}h sans paiement en cours`,
+          },
+        });
+        return true;
+      });
+
+      if (done) {
+        cancelledOrderNumbers.push(order.orderNumber);
+      }
+    }
+
+    if (cancelledOrderNumbers.length > 0) {
+      await this.audit.log({
+        actorUserId: admin.id,
+        action: 'orders.reconcile_expired',
+        entityType: 'Order',
+        entityId: cancelledOrderNumbers[0],
+        afterState: { count: cancelledOrderNumbers.length, restoredUnits, maxAgeHours: safeHours },
+      });
+    }
+
+    return {
+      cancelledCount: cancelledOrderNumbers.length,
+      restoredUnits,
+      maxAgeHours: safeHours,
+      cancelledOrderNumbers,
+    };
   }
 }

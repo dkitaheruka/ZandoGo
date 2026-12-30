@@ -17,6 +17,13 @@ import { CreateStoreDto } from './dto/create-store.dto';
 import { UpdateStoreDto } from './dto/update-store.dto';
 import { ReviewStoreDto } from './dto/review-store.dto';
 import { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
+import {
+  getStoreDeliveryConfigKey,
+  parseExactFixedDeliveryFee,
+  parseStoreDeliveryConfig,
+  toPublicStoreDeliverySummary,
+  type StoreDeliveryConfig,
+} from './store-delivery-config.helper';
 
 @Injectable()
 export class VendorsService {
@@ -208,6 +215,16 @@ export class VendorsService {
       },
     });
 
+    await this.notifications.notifyAdmins(
+      {
+        type: 'vendor_store.created',
+        title: `Nouvelle boutique à valider · ${store.storeName}`,
+        body: `Modules : ${enabledServices.join(', ')}${creationFeeUsd > 0 ? ` · Frais : $${String(creationFeeUsd)}` : ''}.`,
+        data: { storeId: store.id, ownerId: user.id },
+      },
+      user.id,
+    );
+
     return {
       ...store,
       enabledServices,
@@ -367,16 +384,25 @@ export class VendorsService {
       throw new NotFoundException('Boutique introuvable');
     }
 
-    const svc = await this.getStoreServiceConfig(storeId);
+    const [svc, deliverySetting] = await Promise.all([
+      this.getStoreServiceConfig(storeId),
+      this.prisma.platformSetting.findUnique({ where: { key: getStoreDeliveryConfigKey(storeId) } }),
+    ]);
+    const parsedDeliveryConfig = parseStoreDeliveryConfig(deliverySetting?.value);
     if (!isOwner && !isStaff && !isAdmin) {
       const { commissionRate: _hiddenRate, payoutBlockReason: _hiddenReason, ...publicStore } =
         store;
-      return { ...publicStore, ...svc };
+      return {
+        ...publicStore,
+        ...svc,
+        deliveryConfig: toPublicStoreDeliverySummary(parsedDeliveryConfig),
+      };
     }
 
     return {
       ...store,
       ...svc,
+      deliveryConfig: parsedDeliveryConfig,
       userStoreRole: isOwner ? 'OWNER' : isStaff ? 'STAFF' : undefined,
     };
   }
@@ -794,7 +820,18 @@ export class VendorsService {
             variant: { include: { product: { select: { title: true, productType: true } } } },
           },
         },
-        delivery: { select: { id: true, status: true, agentId: true } },
+        delivery: {
+          select: {
+            id: true,
+            status: true,
+            agentId: true,
+            deliveryOptionCode: true,
+            pickupLat: true,
+            pickupLng: true,
+            dropoffLat: true,
+            dropoffLng: true,
+          },
+        },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -895,6 +932,14 @@ export class VendorsService {
 
       return so;
     });
+
+    await this.notifications.notifyUser({
+      userId: subOrder.order.customerId,
+      type: 'order.suborder_status',
+      title: `Commande ${subOrder.order.orderNumber} · ${status}`,
+      body: `${subOrder.store.storeName} a mis votre commande au statut : ${status === 'SHIPPED' ? 'Expédiée' : 'En préparation'}.`,
+      data: { orderId: subOrder.orderId, orderNumber: subOrder.order.orderNumber, subOrderId },
+    }).catch(() => {});
 
     return updated;
   }
@@ -1092,5 +1137,145 @@ export class VendorsService {
       afterState: { memberUserId },
     });
     return { removed: true, memberUserId };
+  }
+
+  async listAvailableDeliveryAgents(user: AuthenticatedUser, storeId: string) {
+    await this.assertStoreAccess(user, storeId, false);
+    const agents = await this.prisma.deliveryAgent.findMany({
+      where: {
+        OR: [
+          { affiliation: 'PLATFORM_POOL' },
+          { affiliation: 'VENDOR_DEDICATED', vendorStoreId: storeId },
+        ],
+      },
+      select: {
+        id: true,
+        userId: true,
+        affiliation: true,
+        vendorStoreId: true,
+        vehicleType: true,
+        status: true,
+        lastPingAt: true,
+        user: { select: { fullName: true } },
+      },
+      orderBy: [{ affiliation: 'desc' }, { status: 'asc' }],
+      take: 100,
+    });
+
+    return agents.map((agent) => ({
+      id: agent.id,
+      userId: agent.userId,
+      fullName: agent.user?.fullName || 'Livreur ZandoGo',
+      vehicleType: agent.vehicleType || 'MOTO',
+      affiliation: agent.affiliation,
+      isOwnAgent: agent.affiliation === 'VENDOR_DEDICATED' && agent.vendorStoreId === storeId,
+      status: agent.status,
+      lastPingAt: agent.lastPingAt?.toISOString() ?? null,
+    }));
+  }
+
+  async getStoreDeliveryConfig(user: AuthenticatedUser, storeId: string): Promise<StoreDeliveryConfig> {
+    await this.assertStoreAccess(user, storeId, false);
+    const setting = await this.prisma.platformSetting.findUnique({
+      where: { key: getStoreDeliveryConfigKey(storeId) },
+    });
+    const config = parseStoreDeliveryConfig(setting?.value);
+    if (config.defaultAgentId) {
+      const agent = await this.prisma.deliveryAgent.findUnique({
+        where: { id: config.defaultAgentId },
+        select: { id: true, user: { select: { fullName: true } } },
+      });
+      if (agent) {
+        return { ...config, defaultAgentName: agent.user?.fullName || config.defaultAgentName };
+      }
+    }
+    return config;
+  }
+
+  async updateStoreDeliveryConfig(
+    user: AuthenticatedUser,
+    storeId: string,
+    dto: {
+      defaultAgentId?: string | null;
+      fixedFeeUsd?: number | string | null;
+      negotiableWithClient?: boolean;
+    },
+  ): Promise<StoreDeliveryConfig> {
+    await this.assertStoreAccess(user, storeId, true);
+
+    const existingSetting = await this.prisma.platformSetting.findUnique({
+      where: { key: getStoreDeliveryConfigKey(storeId) },
+    });
+    const current = parseStoreDeliveryConfig(existingSetting?.value);
+
+    let nextAgentId = current.defaultAgentId;
+    let nextAgentName = current.defaultAgentName;
+
+    if (dto.defaultAgentId !== undefined) {
+      const cleanedId = typeof dto.defaultAgentId === 'string' ? dto.defaultAgentId.trim() : '';
+      if (!cleanedId) {
+        nextAgentId = null;
+        nextAgentName = null;
+      } else {
+        const agent = await this.prisma.deliveryAgent.findUnique({
+          where: { id: cleanedId },
+          select: {
+            id: true,
+            affiliation: true,
+            vendorStoreId: true,
+            user: { select: { fullName: true } },
+          },
+        });
+        if (!agent) {
+          throw new BadRequestException('Le livreur sélectionné est introuvable.');
+        }
+        const allowed =
+          agent.affiliation === 'PLATFORM_POOL' ||
+          (agent.affiliation === 'VENDOR_DEDICATED' && agent.vendorStoreId === storeId);
+        if (!allowed) {
+          throw new BadRequestException('Ce livreur est exclusivement rattaché à une autre boutique.');
+        }
+        nextAgentId = agent.id;
+        nextAgentName = agent.user?.fullName || 'Livreur ZandoGo';
+      }
+    }
+
+    const nextFixedFeeUsd =
+      dto.fixedFeeUsd !== undefined
+        ? parseExactFixedDeliveryFee(dto.fixedFeeUsd)
+        : current.fixedFeeUsd;
+
+    const nextNegotiable =
+      typeof dto.negotiableWithClient === 'boolean'
+        ? dto.negotiableWithClient
+        : nextFixedFeeUsd === null
+        ? true
+        : current.negotiableWithClient;
+
+    const nextConfig: StoreDeliveryConfig = {
+      defaultAgentId: nextAgentId,
+      defaultAgentName: nextAgentName,
+      fixedFeeUsd: nextFixedFeeUsd,
+      negotiableWithClient: nextNegotiable,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const key = getStoreDeliveryConfigKey(storeId);
+    await this.prisma.platformSetting.upsert({
+      where: { key },
+      update: { value: nextConfig as any, updatedBy: user.id },
+      create: { key, value: nextConfig as any, updatedBy: user.id },
+    });
+
+    await this.audit.log({
+      actorUserId: user.id,
+      action: 'vendor_store.delivery_config_updated',
+      entityType: 'VendorStore',
+      entityId: storeId,
+      beforeState: current as any,
+      afterState: nextConfig as any,
+    });
+
+    return nextConfig;
   }
 }

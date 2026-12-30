@@ -20,6 +20,10 @@ import { TrackingGateway } from '../realtime/tracking.gateway';
 import { UploadsService } from '../uploads/uploads.service';
 import { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { haversineDistanceKm } from '../../common/geo/haversine';
+import {
+  getStoreDeliveryConfigKey,
+  parseStoreDeliveryConfig,
+} from '../vendors/store-delivery-config.helper';
 import { assertCanViewDelivery } from '../../common/access/delivery-access';
 import { ApplyAgentDto } from './dto/apply-agent.dto';
 import { CreateDeliveryDto } from './dto/create-delivery.dto';
@@ -115,6 +119,16 @@ export class DeliveryService {
       entityId: agent.id,
     });
 
+    await this.notifications.notifyAdmins(
+      {
+        type: 'delivery_agent.applied',
+        title: `Nouvelle candidature livreur`,
+        body: `Un utilisateur a postulé comme livreur (${dto.vehicleType}). Vérifiez son dossier KYC.`,
+        data: { agentId: agent.id, userId: user.id },
+      },
+      user.id,
+    );
+
     return agent;
   }
 
@@ -148,6 +162,14 @@ export class DeliveryService {
       entityType: 'DeliveryAgent',
       entityId: agentId,
     });
+
+    await this.notifications.notifyUser({
+      userId: agent.userId,
+      type: 'delivery_agent.approved',
+      title: `Compte livreur approuvé`,
+      body: `Votre profil livreur ZandoGo est actif. Vous recevrez les alertes de nouvelles courses en temps réel.`,
+      data: { agentId },
+    }).catch(() => {});
 
     return updated;
   }
@@ -192,9 +214,10 @@ export class DeliveryService {
         proof: true,
         subOrder: {
           include: {
-            store: { select: { storeName: true } },
+            store: { select: { id: true, storeName: true, ownerId: true } },
             order: {
               include: {
+                customer: { select: { id: true, fullName: true, phone: true } },
                 deliveryAddress: true,
                 paymentTransactions: { select: { methodCode: true, status: true } },
               },
@@ -209,16 +232,74 @@ export class DeliveryService {
     const safeRows = rows.map((row) => this.omitDeliveryOtpFields(row));
     return Promise.all(
       safeRows.map(async (row) => {
-        if (row.proof?.fileUrl && row.proof.fileUrl.startsWith('delivery-proofs/')) {
+        const pickupRouteUrl = this.buildDirectionsUrl(
+          row.pickupLat,
+          row.pickupLng,
+          agent.currentLat,
+          agent.currentLng,
+        );
+        const dropoffRouteUrl = this.buildDirectionsUrl(
+          row.dropoffLat,
+          row.dropoffLng,
+          row.pickupLat,
+          row.pickupLng,
+        );
+        const withRoutes = { ...row, pickupRouteUrl, dropoffRouteUrl };
+        if (withRoutes.proof?.fileUrl && withRoutes.proof.fileUrl.startsWith('delivery-proofs/')) {
           try {
-            const signed = await this.uploads.signedReadUrl(row.proof.fileUrl);
-            return { ...row, proof: { ...row.proof, fileUrl: signed } };
+            const signed = await this.uploads.signedReadUrl(withRoutes.proof.fileUrl);
+            return { ...withRoutes, proof: { ...withRoutes.proof, fileUrl: signed } };
           } catch {
-            return row;
+            return withRoutes;
           }
         }
-        return row;
+        return withRoutes;
       }),
+    );
+  }
+
+  private buildDirectionsUrl(
+    destLat: number,
+    destLng: number,
+    originLat?: number | null,
+    originLng?: number | null,
+  ): string | undefined {
+    if (
+      !Number.isFinite(destLat) ||
+      !Number.isFinite(destLng) ||
+      destLat < -90 ||
+      destLat > 90 ||
+      destLng < -180 ||
+      destLng > 180
+    ) {
+      return undefined;
+    }
+    const params = new URLSearchParams({
+      api: '1',
+      destination: `${destLat},${destLng}`,
+      travelmode: 'driving',
+    });
+    if (
+      originLat != null &&
+      originLng != null &&
+      Number.isFinite(originLat) &&
+      Number.isFinite(originLng) &&
+      originLat >= -90 &&
+      originLat <= 90 &&
+      originLng >= -180 &&
+      originLng <= 180
+    ) {
+      params.set('origin', `${originLat},${originLng}`);
+    }
+    return `https://www.google.com/maps/dir/?${params.toString()}`;
+  }
+
+  private isStoreOperator(user: AuthenticatedUser, storeId: string, ownerId: string): boolean {
+    if (ownerId === user.id) return true;
+    return user.roles.some(
+      (role) =>
+        (role.role === RoleName.VENDOR_OWNER || role.role === RoleName.VENDOR_STAFF) &&
+        role.scopeId === storeId,
     );
   }
 
@@ -292,7 +373,14 @@ export class DeliveryService {
       subOrder.order.deliveryAddress.latitude,
       subOrder.order.deliveryAddress.longitude,
     );
-    const estimatedFee = BASE_FEE_USD + distanceKm * PER_KM_FEE_USD;
+    const storeDeliverySetting = await this.prisma.platformSetting.findUnique({
+      where: { key: getStoreDeliveryConfigKey(subOrder.storeId) },
+    });
+    const storeDeliveryConfig = parseStoreDeliveryConfig(storeDeliverySetting?.value);
+    const hasFixedFee = storeDeliveryConfig.fixedFeeUsd !== null;
+    const estimatedFee = hasFixedFee
+      ? (storeDeliveryConfig.fixedFeeUsd as number)
+      : BASE_FEE_USD + distanceKm * PER_KM_FEE_USD;
     const physicalSubOrders = subOrder.order.subOrders.filter((candidate) =>
       candidate.items.some((item) => item.variant.product.productType !== 'DIGITAL'),
     );
@@ -309,6 +397,7 @@ export class DeliveryService {
         ? Number((Number(subOrder.order.shippingFee) - evenShare * (physicalSubOrderCount - 1)).toFixed(2))
         : evenShare;
 
+    const isSelfDelivery = dto.mode === 'vendor_self';
     const delivery = await this.prisma.delivery.create({
       data: {
         subOrderId: dto.subOrderId,
@@ -319,28 +408,145 @@ export class DeliveryService {
         distanceKm,
         estimatedFee,
         basePaidFee,
-        status: 'AWAITING_ASSIGNMENT',
+        ...(hasFixedFee && !storeDeliveryConfig.negotiableWithClient
+          ? {
+              negotiatedFeeUsd: storeDeliveryConfig.fixedFeeUsd,
+              feeNegotiationStatus: 'AGREED',
+            }
+          : {}),
+        deliveryOptionCode: isSelfDelivery ? 'VENDOR_SELF' : null,
+        status: isSelfDelivery ? 'ASSIGNED' : 'AWAITING_ASSIGNMENT',
+        assignedAt: isSelfDelivery ? new Date() : null,
       },
     });
 
-    if (dto.mode === 'vendor_dedicated') {
-      if (!dto.dedicatedAgentId) {
-        throw new BadRequestException('dedicatedAgentId est requis pour le mode vendor_dedicated');
-      }
-      const dedicatedAgent = await this.prisma.deliveryAgent.findUnique({
-        where: { id: dto.dedicatedAgentId },
+    if (isSelfDelivery) {
+      const otpCode = String(crypto.randomInt(100000, 1000000));
+      const otpHash = await bcrypt.hash(otpCode, 10);
+      const updated = await this.prisma.delivery.update({
+        where: { id: delivery.id },
+        data: {
+          deliveryOtpHash: otpHash,
+          deliveryOtpExpiresAt: new Date(Date.now() + DELIVERY_OTP_TTL_MS),
+          deliveryOtpAttempts: 0,
+        },
+        include: {
+          subOrder: {
+            include: {
+              order: {
+                include: {
+                  customer: { select: { fullName: true, phone: true } },
+                  deliveryAddress: true,
+                },
+              },
+              store: true,
+            },
+          },
+        },
       });
-      if (
-        !dedicatedAgent ||
-        dedicatedAgent.affiliation !== 'VENDOR_DEDICATED' ||
-        dedicatedAgent.vendorStoreId !== subOrder.storeId
-      ) {
-        throw new BadRequestException('Ce livreur n’est pas rattaché à cette boutique.');
+
+      const orderNumber = updated.subOrder.order.orderNumber;
+      const storeName = updated.subOrder.store.storeName;
+      const dropoffRouteUrl = this.buildDirectionsUrl(
+        updated.dropoffLat,
+        updated.dropoffLng,
+        updated.pickupLat,
+        updated.pickupLng,
+      );
+
+      if (updated.subOrder.order.customer?.phone) {
+        try {
+          const result = await this.sms.sendCourierDeliveryOtp({
+            phone: updated.subOrder.order.customer.phone,
+            orderNumber,
+            otpCode,
+            driverName: storeName,
+          });
+          if (!result.sent) {
+            this.logger.warn(`Code OTP auto-livraison non accepté (${result.status}).`);
+          }
+        } catch (err) {
+          this.logger.warn(`Code OTP auto-livraison non envoyé (${String(err)}).`);
+        }
       }
-      return this.assignAgent(delivery.id, dto.dedicatedAgentId);
+
+      await this.notifications
+        .notifyUser({
+          userId: updated.subOrder.order.customerId,
+          type: 'delivery.assigned',
+          title: `Livraison assurée par la boutique · ${orderNumber}`,
+          body: `${storeName} assure directement la livraison de votre commande ${orderNumber}.`,
+          data: { deliveryId: updated.id, orderId: updated.subOrder.orderId, orderNumber, deliveryMode: 'VENDOR_SELF' },
+        })
+        .catch(() => {});
+
+      await this.notifications.notifyStoreOperators(updated.subOrder.storeId, {
+        type: 'delivery.assigned',
+        title: `Auto-livraison activée · ${orderNumber}`,
+        body: `Vous livrez directement la commande ${orderNumber}. Ouvrez l’itinéraire client pour la remise.`,
+        data: {
+          deliveryId: updated.id,
+          orderId: updated.subOrder.orderId,
+          orderNumber,
+          deliveryMode: 'VENDOR_SELF',
+          dropoffRouteUrl,
+        },
+      });
+
+      await this.audit.log({
+        actorUserId: user.id,
+        action: 'delivery.vendor_self_created',
+        entityType: 'Delivery',
+        entityId: updated.id,
+        afterState: { subOrderId: dto.subOrderId, deliveryOptionCode: 'VENDOR_SELF' },
+      });
+
+      return { ...this.omitDeliveryOtpFields(updated), dropoffRouteUrl };
     }
 
-    if (dto.mode === 'vendor_choose') return delivery;
+    if (dto.mode === 'vendor_dedicated') {
+      const targetAgentId = dto.dedicatedAgentId || storeDeliveryConfig.defaultAgentId;
+      if (!targetAgentId) {
+        throw new BadRequestException(
+          'Aucun livreur par défaut n’est configuré pour cette boutique.',
+        );
+      }
+      const dedicatedAgent = await this.prisma.deliveryAgent.findUnique({
+        where: { id: targetAgentId },
+      });
+      const isStoreDedicated =
+        dedicatedAgent?.affiliation === 'VENDOR_DEDICATED' &&
+        dedicatedAgent.vendorStoreId === subOrder.storeId;
+      const isConfiguredDefault =
+        Boolean(storeDeliveryConfig.defaultAgentId) &&
+        dedicatedAgent?.id === storeDeliveryConfig.defaultAgentId &&
+        (dedicatedAgent.affiliation === 'PLATFORM_POOL' || isStoreDedicated);
+
+      if (!dedicatedAgent || (!isStoreDedicated && !isConfiguredDefault)) {
+        throw new BadRequestException('Ce livreur n’est pas autorisé pour cette boutique.');
+      }
+      if (dedicatedAgent.status !== 'AVAILABLE') {
+        throw new BadRequestException(
+          'Votre livreur par défaut n’est pas disponible pour le moment. Vous pouvez choisir un autre coursier ou livrer vous-même.',
+        );
+      }
+      return this.assignAgent(delivery.id, dedicatedAgent.id);
+    }
+
+    if (dto.mode === 'vendor_choose') {
+      await this.notifications.notifyAvailableDeliveryAgents({
+        type: 'delivery.available',
+        title: `Nouvelle course disponible · ${subOrder.order.orderNumber}`,
+        body: `${subOrder.store.storeName} · Distance estimée : ${distanceKm} km.`,
+        data: {
+          deliveryId: delivery.id,
+          orderId: subOrder.orderId,
+          subOrderId: dto.subOrderId,
+          pickupRouteUrl: this.buildDirectionsUrl(dto.pickupLat, dto.pickupLng),
+        },
+      });
+      return delivery;
+    }
     return this.autoAssignFromPool(delivery.id);
   }
 
@@ -471,6 +677,12 @@ export class DeliveryService {
     });
 
     if (availableAgents.length === 0) {
+      await this.notifications.notifyAdmins({
+        type: 'delivery.unassigned',
+        title: `Course en attente de livreur`,
+        body: `Aucun livreur disponible actuellement pour la course ${deliveryId.slice(-8).toUpperCase()}.`,
+        data: { deliveryId },
+      });
       return delivery; // reste AWAITING_ASSIGNMENT ; à relancer périodiquement
     }
 
@@ -561,6 +773,20 @@ export class DeliveryService {
       });
     }
 
+    const pickupRouteUrl = this.buildDirectionsUrl(
+      assigned.pickupLat,
+      assigned.pickupLng,
+      assigned.agent?.currentLat,
+      assigned.agent?.currentLng,
+    );
+    const dropoffRouteUrl = this.buildDirectionsUrl(
+      assigned.dropoffLat,
+      assigned.dropoffLng,
+      assigned.pickupLat,
+      assigned.pickupLng,
+    );
+    const storeCity = assigned.subOrder.store.city;
+
     const agentUser = assigned.agent?.user;
     if (agentUser?.phone) {
       await this.notifyDeliverySms({
@@ -572,6 +798,7 @@ export class DeliveryService {
         facts: {
           orderNumber,
           storeName: assigned.subOrder.store.storeName,
+          pickupRouteUrl: pickupRouteUrl || '',
           dropoffAddress: [
             assigned.subOrder.order.deliveryAddress?.referencePoint,
             assigned.subOrder.order.deliveryAddress?.quartier,
@@ -582,11 +809,46 @@ export class DeliveryService {
             .join(', ') || 'Adresse de la commande',
         },
         requiredTokens: [orderNumber],
-        fallbackText: `Nouvelle course ${orderNumber} attribuée. Consultez ZandoGo pour le retrait et la destination.`,
+        fallbackText: pickupRouteUrl
+          ? `Nouvelle course ${orderNumber}. Retrait chez ${assigned.subOrder.store.storeName}. Itinéraire vers la boutique : ${pickupRouteUrl}`
+          : `Nouvelle course ${orderNumber} attribuée. Consultez ZandoGo pour le retrait et la destination.`,
       });
     }
 
-    return this.omitDeliveryOtpFields(assigned);
+    const assignedAgentUserId = assigned.agent?.userId;
+    if (assignedAgentUserId) {
+      await this.notifications.notifyUser({
+        userId: assignedAgentUserId,
+        type: 'delivery.assigned',
+        title: `Nouvelle course attribuée · ${orderNumber}`,
+        body: `Retrait chez ${assigned.subOrder.store.storeName}${storeCity ? ` (${storeCity})` : ''}. Itinéraire vers la boutique envoyé pour récupérer le colis.`,
+        data: {
+          deliveryId,
+          orderId: assigned.subOrder.orderId,
+          orderNumber,
+          storeName: assigned.subOrder.store.storeName,
+          pickupLat: assigned.pickupLat,
+          pickupLng: assigned.pickupLng,
+          pickupRouteUrl,
+          dropoffRouteUrl,
+        },
+      }).catch(() => {});
+    }
+    await this.notifications.notifyUser({
+      userId: assigned.subOrder.order.customerId,
+      type: 'delivery.assigned',
+      title: `Livreur attribué · ${orderNumber}`,
+      body: `${driverName} prend en charge votre commande chez ${assigned.subOrder.store.storeName}.`,
+      data: { deliveryId, orderId: assigned.subOrder.orderId, orderNumber },
+    }).catch(() => {});
+    await this.notifications.notifyStoreOperators(assigned.subOrder.storeId, {
+      type: 'delivery.assigned',
+      title: `Livreur attribué · ${orderNumber}`,
+      body: `${driverName} a été attribué à la commande ${orderNumber}.`,
+      data: { deliveryId, orderId: assigned.subOrder.orderId, orderNumber },
+    });
+
+    return { ...this.omitDeliveryOtpFields(assigned), pickupRouteUrl, dropoffRouteUrl };
   }
 
   private omitDeliveryOtpFields<
@@ -621,13 +883,37 @@ export class DeliveryService {
   private async assertAssignedAgent(user: AuthenticatedUser, deliveryId: string) {
     const delivery = await this.prisma.delivery.findUnique({
       where: { id: deliveryId },
-      include: { agent: true, subOrder: { include: { order: true } } },
+      include: { agent: true, subOrder: { include: { store: true, order: true } } },
     });
     if (!delivery) throw new NotFoundException('Course introuvable');
     if (!delivery.agent || delivery.agent.userId !== user.id) {
       throw new ForbiddenException("Cette course ne vous est pas assignée");
     }
     return delivery;
+  }
+
+  private async assertAssignedAgentOrSelfDeliveryVendor(
+    user: AuthenticatedUser,
+    deliveryId: string,
+  ) {
+    const delivery = await this.prisma.delivery.findUnique({
+      where: { id: deliveryId },
+      include: { agent: true, subOrder: { include: { store: true, order: true } } },
+    });
+    if (!delivery) throw new NotFoundException('Course introuvable');
+    if (delivery.agent) {
+      if (delivery.agent.userId !== user.id) {
+        throw new ForbiddenException("Cette course ne vous est pas assignée");
+      }
+      return delivery;
+    }
+    if (
+      delivery.deliveryOptionCode === 'VENDOR_SELF' &&
+      this.isStoreOperator(user, delivery.subOrder.storeId, delivery.subOrder.store.ownerId)
+    ) {
+      return delivery;
+    }
+    throw new ForbiddenException("Cette course ne vous est pas assignée");
   }
 
   async negotiateDeliveryFee(
@@ -656,6 +942,16 @@ export class DeliveryService {
     const isCustomer = delivery.subOrder.order.customerId === user.id;
     if (!isDriver && !isCustomer) {
       throw new ForbiddenException("Vous n'êtes pas autorisé à négocier cette course");
+    }
+
+    const storeDeliverySetting = await this.prisma.platformSetting.findUnique({
+      where: { key: getStoreDeliveryConfigKey(delivery.subOrder.storeId) },
+    });
+    const storeDeliveryConfig = parseStoreDeliveryConfig(storeDeliverySetting?.value);
+    if (storeDeliveryConfig.fixedFeeUsd !== null && !storeDeliveryConfig.negotiableWithClient) {
+      throw new BadRequestException(
+        'La boutique a défini un tarif de livraison fixe non négociable.',
+      );
     }
 
     if (dto.action === 'PROPOSE' && !isDriver) {
@@ -924,7 +1220,8 @@ export class DeliveryService {
   }
 
   async updateStatus(user: AuthenticatedUser, deliveryId: string, dto: UpdateDeliveryStatusDto) {
-    const delivery = await this.assertAssignedAgent(user, deliveryId);
+    const delivery = await this.assertAssignedAgentOrSelfDeliveryVendor(user, deliveryId);
+    const isSelfDelivery = !delivery.agentId && delivery.deliveryOptionCode === 'VENDOR_SELF';
     if (
       dto.status === 'PICKED_UP' &&
       delivery.feeNegotiationStatus !== 'NONE' &&
@@ -950,19 +1247,45 @@ export class DeliveryService {
             fromStatus: 'PROCESSING',
             toStatus: 'OUT_FOR_DELIVERY',
             changedByUserId: user.id,
-            note: 'Colis récupéré par le livreur',
+            note: isSelfDelivery
+              ? 'Colis pris en charge par la boutique pour livraison'
+              : 'Colis récupéré par le livreur',
           },
         });
       }
 
-      if (dto.status === 'FAILED') {
-        await tx.deliveryAgent.update({ where: { id: delivery.agentId! }, data: { status: 'AVAILABLE' } });
+      if (dto.status === 'FAILED' && delivery.agentId) {
+        await tx.deliveryAgent.update({ where: { id: delivery.agentId }, data: { status: 'AVAILABLE' } });
       }
 
       return d;
     });
 
     this.tracking.emitStatusChange(deliveryId, updated.status);
+
+    const statusLabel: Record<string, string> = {
+      PICKED_UP: isSelfDelivery
+        ? 'Colis pris en charge par la boutique pour livraison'
+        : 'Colis récupéré par le livreur',
+      IN_TRANSIT: isSelfDelivery
+        ? 'La boutique est en route avec votre colis'
+        : 'Colis en cours d’acheminement',
+      FAILED: 'Tentative de livraison échouée',
+    };
+    const label = statusLabel[updated.status] || updated.status;
+    await this.notifications.notifyUser({
+      userId: delivery.subOrder.order.customerId,
+      type: `delivery.${updated.status.toLowerCase()}`,
+      title: `Suivi livraison · ${delivery.subOrder.order.orderNumber}`,
+      body: label,
+      data: { deliveryId, orderId: delivery.subOrder.orderId, orderNumber: delivery.subOrder.order.orderNumber },
+    }).catch(() => {});
+    await this.notifications.notifyStoreOperators(delivery.subOrder.storeId, {
+      type: `delivery.${updated.status.toLowerCase()}`,
+      title: `Suivi livraison · ${delivery.subOrder.order.orderNumber}`,
+      body: label,
+      data: { deliveryId, orderId: delivery.subOrder.orderId, orderNumber: delivery.subOrder.order.orderNumber },
+    });
 
     return this.omitDeliveryOtpFields(updated);
   }
@@ -1063,7 +1386,7 @@ export class DeliveryService {
    * livraison → argent décrit dans le document d'architecture.
    */
   async completeDelivery(user: AuthenticatedUser, deliveryId: string, dto: CompleteDeliveryDto) {
-    const delivery = await this.assertAssignedAgent(user, deliveryId);
+    const delivery = await this.assertAssignedAgentOrSelfDeliveryVendor(user, deliveryId);
 
     if (dto.proofType !== 'OTP_CODE' && !dto.fileUrl) {
       throw new BadRequestException('Un fichier de preuve (signature/photo) est requis');
@@ -1154,7 +1477,9 @@ export class DeliveryService {
         },
       });
 
-      await tx.deliveryAgent.update({ where: { id: delivery.agentId! }, data: { status: 'AVAILABLE' } });
+      if (delivery.agentId) {
+        await tx.deliveryAgent.update({ where: { id: delivery.agentId }, data: { status: 'AVAILABLE' } });
+      }
 
       return updatedDelivery;
     });
@@ -1172,11 +1497,13 @@ export class DeliveryService {
 
     // Déblocage du cycle financier : crédit vendeur (LOCKED, 48h) + commission plateforme (AVAILABLE)
     await this.wallets.creditOrderFundsOnDelivery(delivery.subOrderId, deliveredAt);
-    await this.wallets.creditDeliveryAgentFunds(
-      delivery.agentId!,
-      deliveryId,
-      Number(delivery.negotiatedFeeUsd ?? delivery.estimatedFee),
-    );
+    if (delivery.agentId) {
+      await this.wallets.creditDeliveryAgentFunds(
+        delivery.agentId,
+        deliveryId,
+        Number(delivery.negotiatedFeeUsd ?? delivery.estimatedFee),
+      );
+    }
 
     this.tracking.emitStatusChange(deliveryId, 'DELIVERED');
 

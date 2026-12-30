@@ -50,7 +50,7 @@ export function LegalPages({ section }: { section: LegalSection }) {
   const whatsappNumber = supportContact?.whatsapp.replace(/\D/g, '') || '';
 
   return (
-    <div className="mx-auto max-w-4xl space-y-4 px-3 py-4 sm:space-y-6 sm:px-6 sm:py-8">
+    <div className="mx-auto max-w-4xl space-y-3 px-3 py-3 sm:space-y-4 sm:px-6 sm:py-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link to="/products" className="inline-flex items-center gap-1.5 text-xs font-semibold text-encre/60 hover:text-seve">
           <ArrowLeft className="w-3.5 h-3.5" />

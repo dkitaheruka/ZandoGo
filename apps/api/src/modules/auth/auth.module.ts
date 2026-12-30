@@ -7,6 +7,7 @@ import { PrismaModule } from '../../prisma/prisma.module';
 import { SmsModule } from '../realtime/sms.module';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { OtpEmailService } from './otp-email.service';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { OptionalJwtAuthGuard } from './guards/optional-jwt-auth.guard';
 import { JwtRefreshGuard } from './guards/jwt-refresh.guard';
@@ -19,6 +20,7 @@ import { JwtStrategy } from './strategies/jwt.strategy';
   controllers: [AuthController],
   providers: [
     AuthService,
+    OtpEmailService,
     JwtStrategy,
     JwtRefreshStrategy,
     JwtAuthGuard,

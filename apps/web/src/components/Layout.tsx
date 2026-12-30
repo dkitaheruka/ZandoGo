@@ -140,11 +140,35 @@ export function Layout({ children }: { children: ReactNode }) {
       ? location.pathname.startsWith('/profile')
       : location.pathname === accountHref || location.pathname.startsWith(`${accountHref}/`);
 
+  const searchParams = new URLSearchParams(location.search);
+  const currentType = searchParams.get('type');
+  const isAgenciesView = location.pathname === '/stores' && searchParams.get('agencies') === '1';
+  const navActive = {
+    catalog:
+      location.pathname === '/' ||
+      (location.pathname === '/products' && currentType !== 'DIGITAL' && currentType !== 'SERVICE') ||
+      location.pathname.startsWith('/products/'),
+    stores: location.pathname === '/stores' && !isAgenciesView,
+    agencies: isAgenciesView,
+    digital: location.pathname === '/products' && currentType === 'DIGITAL',
+    service: location.pathname === '/products' && currentType === 'SERVICE',
+    vendor: location.pathname.startsWith('/vendor'),
+    support: location.pathname === '/support',
+  };
+  const mobilePillClass = (active: boolean) =>
+    `inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 font-semibold transition-colors ${
+      active ? 'bg-seve text-white shadow-xs' : 'bg-brume text-nuit hover:bg-seve/10'
+    }`;
+  const desktopNavClass = (active: boolean) =>
+    `whitespace-nowrap flex items-center gap-1.5 transition-colors ${
+      active ? 'font-bold text-seve' : 'text-encre/70 hover:text-seve'
+    }`;
+
   return (
     <div className="min-h-screen flex flex-col bg-brume text-encre antialiased font-sans">
       {/* Top Utility Bar */}
       <div className="hidden sm:block bg-nuit text-brume/90 text-[11px] font-sans border-b border-white/10">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 h-9 flex items-center justify-between gap-4">
+        <div className="mx-auto max-w-7xl px-3 sm:px-6 h-8 flex items-center justify-between gap-3">
           <div className="flex items-center gap-4 min-w-0">
             <span className="inline-flex items-center gap-1.5 text-safran font-semibold truncate">
               <ShieldCheck className="w-3.5 h-3.5 text-safran shrink-0" />
@@ -211,7 +235,7 @@ export function Layout({ children }: { children: ReactNode }) {
 
       {/* Main Header Bar */}
       <header className="border-b border-encre/10 bg-white/95 backdrop-blur-md sticky top-0 z-30 shadow-xs">
-        <div className="mx-auto max-w-7xl px-3 sm:px-6 h-16 lg:h-18 flex items-center justify-between gap-2 sm:gap-4 lg:gap-6">
+        <div className="mx-auto max-w-7xl px-3 sm:px-6 h-14 lg:h-15 flex items-center justify-between gap-2 sm:gap-3 lg:gap-4">
           {/* Logo */}
           <Link to="/" className="flex items-center gap-2.5 shrink-0 group">
             <div className="h-9 w-9 rounded-card bg-nuit text-safran font-bold flex items-center justify-center font-display text-lg shadow-xs group-hover:scale-105 transition-transform">
@@ -440,41 +464,34 @@ export function Layout({ children }: { children: ReactNode }) {
         <form
           onSubmit={handleSearchSubmit}
           role="search"
-          className="sm:hidden mx-3 mb-3 flex items-center overflow-hidden rounded-xl border border-encre/15 bg-brume shadow-xs focus-within:border-seve focus-within:ring-1 focus-within:ring-seve"
+          className="sm:hidden mx-3 mb-2 flex items-center overflow-hidden rounded-xl border border-encre/15 bg-brume shadow-xs focus-within:border-seve focus-within:ring-1 focus-within:ring-seve"
         >
-          <Search className="ml-3 h-4 w-4 shrink-0 text-seve" aria-hidden="true" />
+          <Search className="ml-2.5 h-4 w-4 shrink-0 text-seve" aria-hidden="true" />
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Rechercher un produit ou une boutique"
             aria-label="Rechercher un produit ou une boutique"
-            className="min-w-0 flex-1 bg-transparent px-2.5 py-3 text-sm text-encre placeholder:text-encre/45 outline-none"
+            className="min-w-0 flex-1 bg-transparent px-2 py-2 text-sm text-encre placeholder:text-encre/45 outline-none"
           />
           <button
             type="submit"
-            className="mr-1.5 inline-flex min-h-10 items-center justify-center rounded-lg bg-seve px-3 text-xs font-semibold text-white transition hover:bg-seve/90"
+            className="mr-1 inline-flex min-h-8 items-center justify-center rounded-lg bg-seve px-2.5 text-xs font-semibold text-white transition hover:bg-seve/90"
           >
             Chercher
           </button>
         </form>
 
         <nav aria-label="Explorer ZandoGo" className="border-t border-encre/5 bg-white/85 lg:hidden">
-          <div className="mx-auto flex h-10 max-w-7xl items-center gap-2 overflow-x-auto px-3 text-[11px] [scrollbar-width:none]">
-            <Link to="/" className="shrink-0 rounded-full bg-seve px-3 py-1.5 font-semibold text-white">Catalogue</Link>
-            <Link to="/stores" className="inline-flex shrink-0 items-center gap-1 rounded-full bg-brume px-3 py-1.5 font-semibold text-nuit"><Store className="h-3.5 w-3.5 text-seve" />Boutiques</Link>
-            <Link to="/stores?agencies=1" className="inline-flex shrink-0 items-center gap-1 rounded-full bg-brume px-3 py-1.5 font-semibold text-nuit"><Truck className="h-3.5 w-3.5 text-seve" />Agences</Link>
-            <Link to="/products?type=DIGITAL" className="shrink-0 rounded-full bg-brume px-3 py-1.5 font-semibold text-nuit">Livres & PDF</Link>
-            <Link to="/products?type=SERVICE" className="shrink-0 rounded-full bg-brume px-3 py-1.5 font-semibold text-nuit">Services</Link>
-            <Link to="/vendor/new" className="shrink-0 rounded-full bg-brume px-3 py-1.5 font-semibold text-nuit">Vendre</Link>
-            <Link to="/support" className="shrink-0 rounded-full bg-brume px-3 py-1.5 font-semibold text-nuit">Aide</Link>
-            <button
-              type="button"
-              onClick={() => window.dispatchEvent(new Event('zandogo:open-assistant'))}
-              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-nuit px-3 py-1.5 font-semibold text-safran"
-            >
-              <Sparkles className="h-3.5 w-3.5" /> Assistant
-            </button>
+          <div className="mx-auto flex h-9 max-w-7xl items-center gap-1.5 overflow-x-auto px-3 text-[11px] [scrollbar-width:none]">
+            <Link to="/" aria-current={navActive.catalog ? 'page' : undefined} className={mobilePillClass(navActive.catalog)}>Catalogue</Link>
+            <Link to="/stores" aria-current={navActive.stores ? 'page' : undefined} className={mobilePillClass(navActive.stores)}><Store className={`h-3.5 w-3.5 ${navActive.stores ? 'text-white' : 'text-seve'}`} />Boutiques</Link>
+            <Link to="/stores?agencies=1" aria-current={navActive.agencies ? 'page' : undefined} className={mobilePillClass(navActive.agencies)}><Truck className={`h-3.5 w-3.5 ${navActive.agencies ? 'text-white' : 'text-seve'}`} />Agences</Link>
+            <Link to="/products?type=DIGITAL" aria-current={navActive.digital ? 'page' : undefined} className={mobilePillClass(navActive.digital)}>Livres & PDF</Link>
+            <Link to="/products?type=SERVICE" aria-current={navActive.service ? 'page' : undefined} className={mobilePillClass(navActive.service)}>Services</Link>
+            <Link to="/vendor/new" aria-current={navActive.vendor ? 'page' : undefined} className={mobilePillClass(navActive.vendor)}>Vendre</Link>
+            <Link to="/support" aria-current={navActive.support ? 'page' : undefined} className={mobilePillClass(navActive.support)}>Aide</Link>
             <label className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-full border border-encre/10 bg-white px-3 py-1.5 font-semibold text-nuit" title="Traduire l’interface">
               <Globe className="h-3.5 w-3.5 text-seve" aria-hidden="true" />
               <input
@@ -492,15 +509,15 @@ export function Layout({ children }: { children: ReactNode }) {
 
         {/* Secondary Category Navigation Strip */}
         <div className="hidden lg:block border-t border-encre/5 bg-white/70">
-          <div className="mx-auto max-w-7xl px-6 h-10 flex items-center gap-5 text-xs font-medium text-encre/70">
-            <Link to="/" className="font-semibold text-nuit hover:text-seve whitespace-nowrap flex items-center gap-1.5">
+          <div className="mx-auto max-w-7xl px-6 h-9 flex items-center gap-4 text-xs font-medium text-encre/70">
+            <Link to="/" aria-current={navActive.catalog ? 'page' : undefined} className={desktopNavClass(navActive.catalog)}>
               <Layers className="w-3.5 h-3.5 text-seve" />
               <span>Tout voir</span>
             </Link>
-            <Link to="/stores" className="hover:text-seve whitespace-nowrap flex items-center gap-1.5">
+            <Link to="/stores" aria-current={navActive.stores ? 'page' : undefined} className={desktopNavClass(navActive.stores)}>
               <Store className="h-3.5 w-3.5 text-seve" /> Boutiques
             </Link>
-            <Link to="/stores?agencies=1" className="hover:text-seve whitespace-nowrap flex items-center gap-1.5">
+            <Link to="/stores?agencies=1" aria-current={navActive.agencies ? 'page' : undefined} className={desktopNavClass(navActive.agencies)}>
               <Truck className="h-3.5 w-3.5 text-seve" /> Agences de transport
             </Link>
             <div className="group relative h-full">
@@ -526,32 +543,23 @@ export function Layout({ children }: { children: ReactNode }) {
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 pb-[calc(5rem+env(safe-area-inset-bottom))] lg:pb-0">{children}</main>
+      <main className="flex-1 pb-[calc(4rem+env(safe-area-inset-bottom))] lg:pb-0">{children}</main>
 
       <nav
         aria-label="Navigation principale mobile"
-        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-encre/10 bg-white/95 px-1 pt-1 pb-[calc(env(safe-area-inset-bottom)+0.25rem)] shadow-[0_-4px_18px_rgba(12,28,34,0.08)] backdrop-blur-md lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-encre/10 bg-white/95 px-1 pt-0.5 pb-[calc(env(safe-area-inset-bottom)+0.2rem)] shadow-[0_-4px_18px_rgba(12,28,34,0.08)] backdrop-blur-md lg:hidden"
       >
         <Link
           to="/"
           aria-current={location.pathname === '/' ? 'page' : undefined}
-          className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-t-lg text-[10px] font-semibold ${
+          className={`flex min-h-13 flex-col items-center justify-center gap-0.5 rounded-t-lg text-[10px] font-semibold ${
             location.pathname === '/' ? 'text-seve' : 'text-encre/55'
           }`}
         >
           <Home className="h-5 w-5" />
           <span>Accueil</span>
         </Link>
-        <Link
-          to="/stores"
-          aria-current={location.pathname.startsWith('/stores') ? 'page' : undefined}
-          className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-t-lg text-[10px] font-semibold ${
-            location.pathname.startsWith('/stores') ? 'text-seve' : 'text-encre/55'
-          }`}
-        >
-          <Store className="h-5 w-5" />
-          <span>Boutiques</span>
-        </Link>
+        <NotificationsBell variant="mobileNav" />
         <Link
           to={user ? '/chat' : '/login'}
           aria-current={location.pathname.startsWith('/chat') ? 'page' : undefined}
@@ -602,8 +610,8 @@ export function Layout({ children }: { children: ReactNode }) {
       <CompareDrawer />
 
       {/* Footer */}
-      <footer className="border-t border-white/15 bg-nuit text-brume/80 mt-0 pb-20 lg:pb-0">
-        <div className="mx-auto max-w-7xl px-6 py-8 grid grid-cols-2 md:grid-cols-4 gap-6 text-xs">
+      <footer className="border-t border-white/15 bg-nuit text-brume/80 mt-0 pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-0">
+        <div className="mx-auto max-w-7xl px-3 sm:px-6 py-5 sm:py-6 grid grid-cols-2 md:grid-cols-4 gap-4 sm:gap-5 text-xs">
           <div>
             <div className="flex items-center gap-2 mb-3">
               <div className="h-6 w-6 rounded-card bg-seve text-brume font-bold flex items-center justify-center font-display text-xs">

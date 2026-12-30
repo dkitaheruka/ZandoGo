@@ -22,10 +22,21 @@ export function ForgotPasswordPage() {
     setBusy(true);
     try {
       const isEmail = identifier.includes('@');
-      const { data } = await api.post<{ message?: string; devOtpPreview?: string }>(
+      const { data } = await api.post<{
+        message?: string;
+        devOtpPreview?: string;
+        deliveryAvailable?: boolean;
+      }>(
         '/auth/forgot-password',
         isEmail ? { email: identifier.trim() } : { phone: identifier.trim() },
       );
+      if (data?.deliveryAvailable === false && !data?.devOtpPreview) {
+        setError(
+          data?.message ||
+            'L’envoi automatique des codes par SMS et e-mail n’est pas encore activé. Contactez le support ZandoGo.',
+        );
+        return;
+      }
       setNotice(data?.message || 'Si ce compte existe, un code OTP à 6 chiffres a été envoyé.');
       setDevOtpPreview(data?.devOtpPreview || null);
       setStep('reset');
@@ -62,7 +73,7 @@ export function ForgotPasswordPage() {
   }
 
   return (
-    <div className="mx-auto max-w-md px-3 py-6 sm:px-6 sm:py-12">
+    <div className="mx-auto max-w-md px-3 py-4 sm:px-6 sm:py-8">
       <div className="rounded-card bg-white border border-encre/10 p-8 shadow-xs space-y-5">
         <Link to="/login" className="inline-flex items-center gap-1.5 text-xs font-semibold text-encre/60 hover:text-seve">
           <ArrowLeft className="w-3.5 h-3.5" />

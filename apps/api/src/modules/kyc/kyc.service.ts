@@ -45,6 +45,16 @@ export class KycService {
       afterState: { type },
     });
 
+    await this.notifications.notifyAdmins(
+      {
+        type: 'kyc.submitted',
+        title: `Nouveau dossier KYC à vérifier`,
+        body: `Un utilisateur a soumis un document (${type}) en attente de validation.`,
+        data: { documentId: doc.id, userId: user.id, type },
+      },
+      user.id,
+    );
+
     return doc;
   }
 

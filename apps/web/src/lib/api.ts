@@ -1,6 +1,6 @@
 import axios, { AxiosError, type InternalAxiosRequestConfig } from 'axios';
 
-const baseURL = (import.meta.env.VITE_API_URL ?? '/api').replace(/\/+$/, '');
+const baseURL = (import.meta.env.VITE_API_URL || '/api').replace(/\/+$/, '');
 export const isRealApiMode = Boolean(import.meta.env.VITE_API_URL);
 
 export const api = axios.create({
@@ -60,8 +60,11 @@ api.interceptors.response.use(
         setAccessToken(data.accessToken);
         return data.accessToken;
       })
-      .catch(() => {
-        setAccessToken(null);
+      .catch((refreshError: AxiosError) => {
+        const status = refreshError?.response?.status;
+        if (status === 401 || status === 403) {
+          setAccessToken(null);
+        }
         return null;
       })
       .finally(() => {

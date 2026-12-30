@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   MapPin,
   Navigation,
@@ -45,7 +45,11 @@ function mapsUrl(lat: number, lng: number) {
 
 export function OrderTrackingPage() {
   const { orderId } = useParams<{ orderId: string }>();
+  const navigate = useNavigate();
+  const [deliveries, setDeliveries] = useState<DeliveryJob[]>([]);
+  const [selectedDeliveryId, setSelectedDeliveryId] = useState<string | null>(null);
   const [delivery, setDelivery] = useState<DeliveryJob | null>(null);
+  const [chatBusy, setChatBusy] = useState(false);
   const [progress, setProgress] = useState<number>(0.58);
   const [simulating, setSimulating] = useState<boolean>(true);
   const [position, setPosition] = useState<{ lat: number; lng: number; recordedAt: string } | null>(null);
@@ -57,6 +61,29 @@ export function OrderTrackingPage() {
   const [feePaymentMethod, setFeePaymentMethod] = useState<FeePaymentMethod>('MOBILE_MONEY_MPESA');
   const [feePaymentPhone, setFeePaymentPhone] = useState('');
 
+  const applySelectedDelivery = useCallback((job: DeliveryJob) => {
+    setDelivery(job);
+    setSelectedDeliveryId(job.id);
+    if (job.status === 'DELIVERED') {
+      setProgress(1);
+      setSimulating(false);
+    } else if (job.status === 'ASSIGNED') {
+      setProgress(0.2);
+    } else if (job.status === 'PICKED_UP') {
+      setProgress(0.4);
+    }
+    const lastPing = job.trackingPings?.[job.trackingPings.length - 1];
+    if (lastPing) {
+      setPosition(lastPing);
+    } else {
+      setPosition({
+        lat: job.pickupLat + (job.dropoffLat - job.pickupLat) * 0.58,
+        lng: job.pickupLng + (job.dropoffLng - job.pickupLng) * 0.58,
+        recordedAt: new Date().toISOString(),
+      });
+    }
+  }, []);
+
   const loadDelivery = useCallback(async (id: string, showError = true) => {
     try {
       const { data } = await api.get<DeliveryJob[]>(`/delivery/by-order/${id}`);
@@ -65,35 +92,23 @@ export function OrderTrackingPage() {
         return;
       }
 
+      setDeliveries(data);
+      const existingSelected = selectedDeliveryId
+        ? data.find((candidate) => candidate.id === selectedDeliveryId)
+        : undefined;
       const job =
+        existingSelected ||
         data.find((candidate) =>
           ['PENDING_CUSTOMER_APPROVAL', 'PAYMENT_PENDING'].includes(
             candidate.feeNegotiationStatus || '',
           ),
-        ) || data[0];
-      setDelivery(job);
-      if (job.status === 'DELIVERED') {
-        setProgress(1);
-        setSimulating(false);
-      } else if (job.status === 'ASSIGNED') {
-        setProgress(0.2);
-      } else if (job.status === 'PICKED_UP') {
-        setProgress(0.4);
-      }
-      const lastPing = job.trackingPings?.[job.trackingPings.length - 1];
-      if (lastPing) {
-        setPosition(lastPing);
-      } else {
-        setPosition({
-          lat: job.pickupLat + (job.dropoffLat - job.pickupLat) * 0.58,
-          lng: job.pickupLng + (job.dropoffLng - job.pickupLng) * 0.58,
-          recordedAt: new Date().toISOString(),
-        });
-      }
+        ) ||
+        data[0];
+      applySelectedDelivery(job);
     } catch {
       if (showError) setError('Impossible de charger le suivi de cette commande.');
     }
-  }, []);
+  }, [applySelectedDelivery, selectedDeliveryId]);
 
   useEffect(() => {
     if (orderId) void loadDelivery(orderId);
@@ -210,6 +225,27 @@ export function OrderTrackingPage() {
     }
   }
 
+  async function handleChatWithCourier() {
+    if (!delivery || chatBusy) return;
+    setChatBusy(true);
+    try {
+      const { data } = await api.post<{ id: string }>('/chat/conversations', {
+        type: 'CUSTOMER_DELIVERY',
+        orderId: delivery.subOrder.order.id,
+        orderNumber: delivery.subOrder.order.orderNumber,
+        otherUserId: delivery.agent?.userId,
+        storeName: delivery.agent?.user.fullName || 'Coursier ZandoGo',
+        productTitle: `Livraison ${delivery.subOrder.order.orderNumber}`,
+        productPriceUsd: Number(delivery.negotiatedFeeUsd ?? delivery.estimatedFee),
+      });
+      navigate('/chat', { state: { conversationId: data.id } });
+    } catch {
+      navigate('/chat');
+    } finally {
+      setChatBusy(false);
+    }
+  }
+
   // WebSocket live tracking listener
   useEffect(() => {
     if (!delivery) return;
@@ -292,7 +328,7 @@ export function OrderTrackingPage() {
   const etaMinutes = Math.max(1, Math.round((1 - t) * 24));
 
   return (
-    <div className="mx-auto max-w-5xl space-y-4 px-3 py-4 sm:space-y-6 sm:px-6 sm:py-8">
+    <div className="mx-auto max-w-5xl space-y-3.5 px-3 py-3 sm:space-y-5 sm:px-6 sm:py-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <Link to="/orders" className="inline-flex items-center gap-1.5 text-xs font-semibold text-encre/60 hover:text-nuit mb-2">
@@ -327,6 +363,43 @@ export function OrderTrackingPage() {
           </span>
         </div>
       </div>
+
+      {deliveries.length > 1 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-card border border-encre/10 bg-white p-2 shadow-xs">
+          <span className="px-2 text-[11px] font-display font-bold uppercase tracking-wider text-encre/55">
+            Expéditions ({deliveries.length}) :
+          </span>
+          {deliveries.map((item) => {
+            const active = item.id === delivery.id;
+            const needsAction = ['PENDING_CUSTOMER_APPROVAL', 'PAYMENT_PENDING'].includes(
+              item.feeNegotiationStatus || '',
+            );
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => applySelectedDelivery(item)}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-display font-bold transition ${
+                  active
+                    ? 'bg-seve text-white shadow-xs'
+                    : 'bg-brume text-nuit hover:bg-seve/10'
+                }`}
+              >
+                <span>{item.subOrder.store.storeName}</span>
+                {needsAction && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${
+                      active ? 'bg-safran text-nuit' : 'bg-wax/15 text-wax'
+                    }`}
+                  >
+                    Tarif
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {delivery.feeNegotiationStatus === 'PENDING_CUSTOMER_APPROVAL' && (
         <section className="rounded-card border border-safran/40 bg-safran/10 p-5 space-y-4">
@@ -598,13 +671,16 @@ export function OrderTrackingPage() {
                       <Phone className="w-4 h-4 text-seve" />
                     </a>
                   )}
-                  <Link
-                    to="/chat"
-                    className="p-2 rounded-lg bg-nuit text-safran hover:bg-nuit/90 transition"
+                  <button
+                    type="button"
+                    disabled={chatBusy}
+                    onClick={() => void handleChatWithCourier()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-nuit px-2.5 py-2 text-xs font-display font-bold text-safran hover:bg-nuit/90 transition disabled:opacity-60"
                     title="Écrire au coursier"
                   >
                     <MessageSquare className="w-4 h-4" />
-                  </Link>
+                    <span className="hidden sm:inline">{chatBusy ? 'Ouverture…' : 'Discuter'}</span>
+                  </button>
                 </div>
               </div>
             )}

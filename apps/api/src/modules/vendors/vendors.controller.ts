@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
-import { IsBoolean, IsIn, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { Allow, IsBoolean, IsIn, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 import { RoleName } from '@prisma/client';
 import { AuthenticatedUser, CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -71,6 +71,20 @@ class AddStoreStaffDto {
   @IsString()
   @MaxLength(160)
   identifier: string;
+}
+
+class UpdateStoreDeliveryConfigDto {
+  @IsOptional()
+  @Allow()
+  defaultAgentId?: string | null;
+
+  @IsOptional()
+  @Allow()
+  fixedFeeUsd?: number | string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  negotiableWithClient?: boolean;
 }
 
 @Controller('vendors/stores')
@@ -303,5 +317,36 @@ export class VendorsController {
     @Param('memberUserId') memberUserId: string,
   ) {
     return this.vendors.removeStoreStaff(user, storeId, memberUserId);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleName.VENDOR_OWNER, RoleName.VENDOR_STAFF, RoleName.ADMIN, RoleName.SUPER_ADMIN)
+  @Get(':storeId/delivery-agents')
+  listAvailableDeliveryAgents(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('storeId') storeId: string,
+  ) {
+    return this.vendors.listAvailableDeliveryAgents(user, storeId);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleName.VENDOR_OWNER, RoleName.VENDOR_STAFF, RoleName.ADMIN, RoleName.SUPER_ADMIN)
+  @Get(':storeId/delivery-config')
+  getStoreDeliveryConfig(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('storeId') storeId: string,
+  ) {
+    return this.vendors.getStoreDeliveryConfig(user, storeId);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleName.VENDOR_OWNER, RoleName.ADMIN, RoleName.SUPER_ADMIN)
+  @Patch(':storeId/delivery-config')
+  updateStoreDeliveryConfig(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('storeId') storeId: string,
+    @Body() dto: UpdateStoreDeliveryConfigDto,
+  ) {
+    return this.vendors.updateStoreDeliveryConfig(user, storeId, dto);
   }
 }

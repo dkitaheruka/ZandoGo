@@ -138,10 +138,10 @@ export class DeliveryController {
     return this.deliveryService.negotiateDeliveryFee(user, id, dto);
   }
 
-  // ---- Actions du livreur ----
+  // ---- Actions du livreur (ou vendeur en auto-livraison) ----
 
   @UseGuards(RolesGuard)
-  @Roles(RoleName.DELIVERY_AGENT)
+  @Roles(RoleName.DELIVERY_AGENT, RoleName.VENDOR_OWNER, RoleName.VENDOR_STAFF)
   @Patch('deliveries/:id/status')
   updateStatus(
     @CurrentUser() user: AuthenticatedUser,
@@ -159,7 +159,7 @@ export class DeliveryController {
   }
 
   @UseGuards(RolesGuard)
-  @Roles(RoleName.DELIVERY_AGENT)
+  @Roles(RoleName.DELIVERY_AGENT, RoleName.VENDOR_OWNER, RoleName.VENDOR_STAFF)
   @Post('deliveries/:id/complete')
   complete(
     @CurrentUser() user: AuthenticatedUser,

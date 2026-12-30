@@ -9,6 +9,7 @@ import { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { AssistantService } from '../assistant/assistant.service';
 import { FinanceService } from '../finance/finance.service';
 import { MaishaPayService } from '../payments/maishapay.service';
+import { NotificationsGateway } from '../realtime/notifications.gateway';
 import { RequestPayoutDto } from './dto/request-payout.dto';
 
 const RETENTION_HOURS = 48; // règle de gestion par défaut : 48h à compter du paiement (désactivable par Super Admin)
@@ -23,6 +24,7 @@ export class WalletsService {
     private readonly config: ConfigService,
     private readonly finance: FinanceService,
     private readonly assistant: AssistantService,
+    private readonly notifications: NotificationsGateway,
     @Inject(forwardRef(() => MaishaPayService))
     private readonly maishaPay: MaishaPayService,
   ) {}
@@ -367,7 +369,7 @@ export class WalletsService {
   ) {
     try {
       const recipient = await this.getPayoutRecipient(ownerType, ownerId);
-      if (!recipient?.phone) return;
+      if (!recipient) return;
       const isRequest = status === 'REQUESTED';
       const notificationKey =
         recipient.role === 'VENDOR'
@@ -385,6 +387,40 @@ export class WalletsService {
         PAID: 'payé',
         REJECTED: 'rejeté; le montant a été recrédité sur votre portefeuille',
       };
+      const inAppBody = isRequest
+        ? `Demande de retrait de ${amountLabel} (réf ${payoutReference}) reçue et en cours de traitement.`
+        : `Retrait de ${amountLabel} (réf ${payoutReference}) : ${statusText[status]}.`;
+      if (ownerType === 'VENDOR') {
+        await this.notifications.notifyStoreOperators(ownerId, {
+          type: `payout.${status.toLowerCase()}`,
+          title: `Retrait ${recipient.label} · ${amountLabel}`,
+          body: inAppBody,
+          data: { payoutId, status, ownerType, ownerId },
+        });
+      } else {
+        const agentRow = await this.prisma.deliveryAgent.findUnique({
+          where: { id: ownerId },
+          select: { userId: true },
+        });
+        if (agentRow?.userId) {
+          await this.notifications.notifyUser({
+            userId: agentRow.userId,
+            type: `payout.${status.toLowerCase()}`,
+            title: `Retrait livreur · ${amountLabel}`,
+            body: inAppBody,
+            data: { payoutId, status, ownerType, ownerId },
+          }).catch(() => {});
+        }
+      }
+      if (isRequest) {
+        await this.notifications.notifyAdmins({
+          type: 'payout.requested',
+          title: `Nouvelle demande de retrait · ${amountLabel}`,
+          body: `${recipient.label} demande un retrait de ${amountLabel} (réf ${payoutReference}).`,
+          data: { payoutId, status, ownerType, ownerId },
+        });
+      }
+      if (!recipient.phone) return;
       await this.notifyTransactionSms(
         {
           to: recipient.phone,

@@ -17,9 +17,11 @@ import {
   UserRound,
 } from 'lucide-react';
 import { VendorLayout } from '../../components/vendor/VendorLayout';
+import { VendorDeliveryConfigCard } from '../../components/vendor/VendorDeliveryConfigCard';
 import { PaymentOperatorStrip, detectOperatorFromPhone, OPERATOR_META } from '../../components/PaymentOperatorLogos';
-import { api } from '../../lib/api';
-import type { VendorStore, WalletSummary } from '../../lib/types';
+import { api, isRealApiMode } from '../../lib/api';
+import { acceptAttribute, readCompressedImageDataUrl, uploadFile, validateFile } from '../../lib/upload';
+import type { StoreDeliveryConfig, VendorStore, WalletSummary } from '../../lib/types';
 
 interface VendorOrderRow {
   id: string;
@@ -38,7 +40,16 @@ interface VendorOrderRow {
   createdAt: string;
   deliveryOption?: { code?: string; name: string };
   vendorMayChooseAgent?: boolean;
-  delivery?: { id: string; status: string; agentId?: string | null } | null;
+  delivery?: {
+    id: string;
+    status: string;
+    agentId?: string | null;
+    deliveryOptionCode?: string | null;
+    pickupLat?: number;
+    pickupLng?: number;
+    dropoffLat?: number;
+    dropoffLng?: number;
+  } | null;
   hasDigitalItems?: boolean;
   autoFulfilled?: boolean;
   items: { id: string; quantity?: number; productTitle?: string; unitPrice?: number; productType?: string }[];
@@ -47,6 +58,7 @@ interface VendorOrderRow {
 export function VendorOrdersPage() {
   const { storeId = 'store-1' } = useParams();
   const [store, setStore] = useState<VendorStore | null>(null);
+  const [deliveryConfig, setDeliveryConfig] = useState<StoreDeliveryConfig | null>(null);
   const [orders, setOrders] = useState<VendorOrderRow[]>([]);
   const [wallet, setWallet] = useState<WalletSummary | null>(null);
   const [loading, setLoading] = useState(true);
@@ -333,6 +345,13 @@ export function VendorOrdersPage() {
           </form>
         </div>
 
+        {/* Default Delivery Agent & Fixed Fee Configuration */}
+        <VendorDeliveryConfigCard
+          storeId={storeId}
+          canEdit={store?.userStoreRole !== 'STAFF'}
+          onUpdated={setDeliveryConfig}
+        />
+
         {/* Sub-Orders Table */}
         <div className="space-y-4">
           <h2 className="font-display font-bold text-base text-nuit">
@@ -451,12 +470,37 @@ export function VendorOrdersPage() {
                           </button>
                         )}
 
-                        {(ord.status === 'PROCESSING' || ord.status === 'PENDING') &&
+                        {((ord.status === 'PROCESSING' || ord.status === 'PENDING') &&
                           ord.isPaid &&
-                          ord.deliveryOption?.code === 'EXPRESS_MOTO' && (
+                          ord.deliveryOption?.code !== 'CLICK_AND_COLLECT' &&
+                          !ord.delivery) && (
                             <DeliveryAssignmentPanel
                               order={ord}
+                              deliveryConfig={deliveryConfig}
                               onAssigned={() => markAsShipped(ord.id)}
+                              onRefresh={loadAll}
+                            />
+                          )}
+
+                        {ord.delivery &&
+                          ord.delivery.deliveryOptionCode === 'VENDOR_SELF' &&
+                          ord.delivery.status !== 'DELIVERED' && (
+                            <VendorSelfDeliveryPanel
+                              delivery={ord.delivery}
+                              onUpdated={loadAll}
+                            />
+                          )}
+
+                        {ord.delivery &&
+                          ord.delivery.deliveryOptionCode !== 'VENDOR_SELF' &&
+                          ord.delivery.status !== 'DELIVERED' &&
+                          (ord.status === 'PROCESSING' || ord.status === 'PENDING') &&
+                          ord.isPaid && (
+                            <DeliveryAssignmentPanel
+                              order={ord}
+                              deliveryConfig={deliveryConfig}
+                              onAssigned={() => markAsShipped(ord.id)}
+                              onRefresh={loadAll}
                             />
                           )}
                       </>
@@ -481,10 +525,14 @@ export function VendorOrdersPage() {
 
                             function DeliveryAssignmentPanel({
                               order,
+                              deliveryConfig,
                               onAssigned,
+                              onRefresh,
                             }: {
                               order: VendorOrderRow;
+                              deliveryConfig?: StoreDeliveryConfig | null;
                               onAssigned: () => Promise<void>;
+                              onRefresh: () => void;
                             }) {
                               const [expanded, setExpanded] = useState(false);
                               const [pickupLat, setPickupLat] = useState('');
@@ -529,7 +577,7 @@ export function VendorOrdersPage() {
                                 setExpanded(false);
                               }
 
-                              async function createDelivery() {
+                              async function createDelivery(modeOverride?: 'vendor_self' | 'vendor_dedicated') {
                                 const lat = Number(pickupLat);
                                 const lng = Number(pickupLng);
                                 if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
@@ -537,16 +585,27 @@ export function VendorOrdersPage() {
                                   return;
                                 }
 
+                                const mode = modeOverride ?? (order.vendorMayChooseAgent ? 'vendor_choose' : 'pool');
                                 setLoading(true);
                                 setError(null);
                                 try {
-                                  const { data } = await api.post<{ id: string; agentId?: string | null }>('/delivery/deliveries', {
+                                  const { data } = await api.post<{ id: string; agentId?: string | null; deliveryOptionCode?: string | null }>('/delivery/deliveries', {
                                     subOrderId: order.id,
                                     pickupLat: lat,
                                     pickupLng: lng,
-                                    mode: order.vendorMayChooseAgent ? 'vendor_choose' : 'pool',
+                                    mode,
+                                    ...(mode === 'vendor_dedicated' && deliveryConfig?.defaultAgentId
+                                      ? { dedicatedAgentId: deliveryConfig.defaultAgentId }
+                                      : {}),
                                   });
-                                  if (order.vendorMayChooseAgent) {
+                                  if (mode === 'vendor_self') {
+                                    await onAssigned();
+                                    onRefresh();
+                                    setExpanded(false);
+                                  } else if (mode === 'vendor_dedicated' && data.agentId) {
+                                    await finishAssignment();
+                                    onRefresh();
+                                  } else if (order.vendorMayChooseAgent) {
                                     setDeliveryId(data.id);
                                     setNotice('Course créée. Choisissez un livreur disponible près du point de retrait.');
                                   } else if (data.agentId) {
@@ -667,14 +726,36 @@ export function VendorOrdersPage() {
                                       {error && <p className="mt-3 text-xs text-wax" role="alert">{error}</p>}
 
                                       {!deliveryId ? (
-                                        <button
-                                          type="button"
-                                          onClick={createDelivery}
-                                          disabled={loading}
-                                          className="mt-3 min-h-11 w-full rounded-card bg-nuit px-4 text-sm font-bold text-brume disabled:opacity-50"
-                                        >
-                                          {loading ? 'Création…' : order.vendorMayChooseAgent ? 'Voir les livreurs proches' : 'Créer et rechercher un livreur'}
-                                        </button>
+                                        <div className="mt-3 space-y-2">
+                                          {deliveryConfig?.defaultAgentId && (
+                                            <button
+                                              type="button"
+                                              onClick={() => createDelivery('vendor_dedicated')}
+                                              disabled={loading}
+                                              className="min-h-11 w-full rounded-card bg-seve px-4 text-sm font-bold text-brume hover:bg-seve/90 disabled:opacity-50"
+                                            >
+                                              {loading
+                                                ? 'Assignation…'
+                                                : `Assigner mon livreur par défaut (${deliveryConfig.defaultAgentName || 'Livreur boutique'})`}
+                                            </button>
+                                          )}
+                                          <button
+                                            type="button"
+                                            onClick={() => createDelivery()}
+                                            disabled={loading}
+                                            className="min-h-11 w-full rounded-card bg-nuit px-4 text-sm font-bold text-brume disabled:opacity-50"
+                                          >
+                                            {loading ? 'Création…' : order.vendorMayChooseAgent ? 'Voir les livreurs proches' : 'Confier à un livreur ZandoGo'}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => createDelivery('vendor_self')}
+                                            disabled={loading}
+                                            className="min-h-11 w-full rounded-card border border-seve bg-seve/10 px-4 text-sm font-bold text-seve hover:bg-seve/15 disabled:opacity-50"
+                                          >
+                                            Livrer moi-même (boutique)
+                                          </button>
+                                        </div>
                                       ) : order.delivery?.agentId ? (
                                         <button
                                           type="button"
@@ -729,3 +810,205 @@ export function VendorOrdersPage() {
                                 </div>
                               );
                             }
+
+function VendorSelfDeliveryPanel({
+  delivery,
+  onUpdated,
+}: {
+  delivery: NonNullable<VendorOrderRow['delivery']>;
+  onUpdated: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [proofType, setProofType] = useState<'OTP_CODE' | 'PHOTO'>('OTP_CODE');
+  const [otp, setOtp] = useState('');
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [photoPreview, setPhotoPreview] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const hasDropoff =
+    typeof delivery.dropoffLat === 'number' &&
+    Number.isFinite(delivery.dropoffLat) &&
+    typeof delivery.dropoffLng === 'number' &&
+    Number.isFinite(delivery.dropoffLng);
+  const dropoffRouteUrl = hasDropoff
+    ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
+        `${delivery.dropoffLat},${delivery.dropoffLng}`,
+      )}&travelmode=driving`
+    : null;
+
+  async function updateStatus(next: 'PICKED_UP' | 'IN_TRANSIT') {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.patch(`/delivery/deliveries/${delivery.id}/status`, { status: next });
+      onUpdated();
+    } catch (err: any) {
+      setError(err?.response?.data?.message || 'Impossible de mettre à jour le statut.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function completeSelfDelivery() {
+    setBusy(true);
+    setError(null);
+    try {
+      let fileUrl: string | undefined;
+      if (proofType === 'PHOTO') {
+        if (!photoFile) {
+          setError('Sélectionnez une photo de preuve.');
+          setBusy(false);
+          return;
+        }
+        fileUrl = isRealApiMode ? await uploadFile(photoFile, 'DELIVERY_PROOF') : photoPreview;
+      } else if (!otp.trim()) {
+        setError('Saisissez le code OTP remis par le client.');
+        setBusy(false);
+        return;
+      }
+      await api.post(`/delivery/deliveries/${delivery.id}/complete`, {
+        proofType,
+        otpValue: proofType === 'OTP_CODE' ? otp.trim() : undefined,
+        fileUrl,
+        lat: delivery.dropoffLat ?? 0,
+        lng: delivery.dropoffLng ?? 0,
+      });
+      setExpanded(false);
+      onUpdated();
+    } catch (err: any) {
+      setError(err?.response?.data?.message || 'Impossible de clôturer la livraison.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const statusLabels: Record<string, string> = {
+    ASSIGNED: 'À préparer',
+    PICKED_UP: 'Pris en charge',
+    IN_TRANSIT: 'En route',
+    FAILED: 'Échec',
+  };
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={() => setExpanded((open) => !open)}
+        className="inline-flex min-h-10 items-center gap-1.5 rounded-card border border-seve bg-seve/10 px-3 py-2 text-xs font-display font-bold text-seve hover:bg-seve/15"
+      >
+        <Truck className="h-3.5 w-3.5" />
+        <span>Auto-livraison · {statusLabels[delivery.status] ?? delivery.status}</span>
+      </button>
+      {expanded && (
+        <div className="mt-2 w-full min-w-[min(20rem,calc(100vw-2rem))] max-w-md rounded-card border border-encre/10 bg-white p-4 text-left shadow-md sm:absolute sm:right-0 sm:z-20 space-y-3">
+          <div>
+            <h3 className="font-display text-sm font-bold text-nuit">Livraison assurée par la boutique</h3>
+            <p className="text-[11px] text-encre/60">
+              Suivez les étapes jusqu’à la remise au client avec preuve.
+            </p>
+          </div>
+          {dropoffRouteUrl && (
+            <a
+              href={dropoffRouteUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-card bg-seve/10 px-3 py-1.5 text-xs font-bold text-seve hover:bg-seve/20"
+            >
+              <MapPin className="h-3.5 w-3.5" />
+              Itinéraire vers le client ↗
+            </a>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {delivery.status === 'ASSIGNED' && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => updateStatus('PICKED_UP')}
+                className="rounded-card bg-nuit px-3 py-1.5 text-xs font-bold text-brume disabled:opacity-50"
+              >
+                Colis pris en charge
+              </button>
+            )}
+            {delivery.status === 'PICKED_UP' && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => updateStatus('IN_TRANSIT')}
+                className="rounded-card bg-nuit px-3 py-1.5 text-xs font-bold text-brume disabled:opacity-50"
+              >
+                En route vers le client
+              </button>
+            )}
+          </div>
+          {(delivery.status === 'PICKED_UP' || delivery.status === 'IN_TRANSIT') && (
+            <div className="border-t border-encre/10 pt-3 space-y-2">
+              <div className="flex gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setProofType('OTP_CODE')}
+                  className={`rounded-card px-2.5 py-1 font-semibold border ${
+                    proofType === 'OTP_CODE'
+                      ? 'border-seve bg-seve/10 text-seve'
+                      : 'border-encre/15 text-encre/60'
+                  }`}
+                >
+                  Code OTP client
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProofType('PHOTO')}
+                  className={`rounded-card px-2.5 py-1 font-semibold border ${
+                    proofType === 'PHOTO'
+                      ? 'border-seve bg-seve/10 text-seve'
+                      : 'border-encre/15 text-encre/60'
+                  }`}
+                >
+                  Photo de remise
+                </button>
+              </div>
+              {proofType === 'OTP_CODE' ? (
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Code OTP à 6 chiffres"
+                  value={otp}
+                  onChange={(e) => setOtp(e.target.value)}
+                  className="min-h-10 w-full rounded-card border border-encre/15 px-3 text-sm text-nuit"
+                />
+              ) : (
+                <input
+                  type="file"
+                  accept={acceptAttribute('CHAT_IMAGE')}
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const err = validateFile(file, 'CHAT_IMAGE');
+                    if (err) {
+                      setError(err);
+                      return;
+                    }
+                    setPhotoFile(file);
+                    const { dataUrl } = await readCompressedImageDataUrl(file);
+                    setPhotoPreview(dataUrl);
+                    setError(null);
+                  }}
+                  className="block w-full text-xs text-encre/70"
+                />
+              )}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={completeSelfDelivery}
+                className="min-h-10 w-full rounded-card bg-seve px-4 text-xs font-bold text-white hover:bg-seve/90 disabled:opacity-50"
+              >
+                {busy ? 'Validation…' : 'Confirmer la livraison'}
+              </button>
+            </div>
+          )}
+          {error && <p className="text-xs text-wax" role="alert">{error}</p>}
+        </div>
+      )}
+    </div>
+  );
+}

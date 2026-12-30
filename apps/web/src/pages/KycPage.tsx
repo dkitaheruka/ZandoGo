@@ -97,7 +97,7 @@ export function KycPage() {
   }
 
   return (
-    <div className="mx-auto max-w-lg px-3 py-5 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-lg px-3 py-3 sm:px-6 sm:py-6">
       <h1 className="font-display text-3xl font-bold text-nuit">Vérification d'identité</h1>
       <p className="mt-2 text-xs text-encre/70">
         Requise pour activer une boutique vendeur ou un compte livreur sur la place de marché ZandoGo.

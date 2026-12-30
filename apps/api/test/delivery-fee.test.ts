@@ -52,6 +52,9 @@ function makeDeliveryService(initialStatus = 'NONE') {
     delivery: {
       findUnique: async () => delivery,
     },
+    platformSetting: {
+      findUnique: async () => null,
+    },
     $transaction: async (callback: (tx: unknown) => Promise<unknown>) =>
       callback({
         delivery: {

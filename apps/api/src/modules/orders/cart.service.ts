@@ -55,7 +55,7 @@ export class CartService {
       where: { cartId: cart.id, productVariantId: dto.productVariantId },
     });
     const requestedQuantity = (existing?.quantity ?? 0) + dto.quantity;
-    if (variant.stockQty < requestedQuantity) {
+    if (variant.product.productType === 'PHYSICAL' && variant.stockQty < requestedQuantity) {
       throw new BadRequestException('Stock insuffisant pour la quantité demandée');
     }
 
