@@ -75,8 +75,9 @@ export class UsersService {
       });
     }
 
+    const { email: _ignoredEmail, ...addressData } = dto;
     return this.prisma.address.create({
-      data: { ...dto, userId: user.id },
+      data: { ...addressData, userId: user.id },
     });
   }
 

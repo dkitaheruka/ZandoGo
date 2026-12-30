@@ -273,13 +273,19 @@ export function CheckoutPage() {
         commune: editCommune.trim(),
         quartier: editQuartier.trim(),
         referencePoint: editRefPoint.trim(),
-        email: editEmail.trim() || undefined,
       });
       setAddresses((prev) => prev.map((a) => (a.id === id ? { ...a, ...data } : a)));
       setEditingAddrId(null);
       setLookupNotice('Adresse de livraison mise à jour ✓');
-    } catch {
-      setMessage('Impossible de modifier cette adresse.');
+    } catch (error: unknown) {
+      const apiMsg = isAxiosError<{ message?: string | string[] }>(error)
+        ? error.response?.data?.message
+        : undefined;
+      setMessage(
+        Array.isArray(apiMsg)
+          ? apiMsg.join(' ')
+          : apiMsg || 'Impossible de modifier cette adresse.',
+      );
     } finally {
       setEditSaving(false);
     }
@@ -309,7 +315,6 @@ export function CheckoutPage() {
             commune,
             quartier,
             referencePoint: newAddressDraft.referencePoint.trim(),
-            email: newAddressDraft.email.trim() || undefined,
             latitude: coords.lat,
             longitude: coords.lng,
             isDefault: true,
@@ -318,8 +323,15 @@ export function CheckoutPage() {
           setAddressId(createdAddr.id);
           setShowNewAddress(false);
           targetAddressId = createdAddr.id;
-        } catch {
-          setMessage("Impossible d'enregistrer votre adresse. Vérifiez les champs puis réessayez.");
+        } catch (error: unknown) {
+          const apiMsg = isAxiosError<{ message?: string | string[] }>(error)
+            ? error.response?.data?.message
+            : undefined;
+          setMessage(
+            Array.isArray(apiMsg)
+              ? apiMsg.join(' ')
+              : apiMsg || "Impossible d'enregistrer votre adresse. Vérifiez les champs puis réessayez.",
+          );
           setLoading(false);
           return;
         }
@@ -1394,14 +1406,20 @@ function NewAddressForm({
         commune: commune.trim(),
         quartier: quartier.trim(),
         referencePoint: referencePoint.trim(),
-        email: email.trim() || undefined,
         latitude: targetCoords.lat,
         longitude: targetCoords.lng,
         isDefault: true,
       });
       onCreated(data);
-    } catch {
-      setError("Impossible d'enregistrer l'adresse.");
+    } catch (error: unknown) {
+      const apiMsg = isAxiosError<{ message?: string | string[] }>(error)
+        ? error.response?.data?.message
+        : undefined;
+      setError(
+        Array.isArray(apiMsg)
+          ? apiMsg.join(' ')
+          : apiMsg || "Impossible d'enregistrer l'adresse.",
+      );
     } finally {
       setSaving(false);
     }

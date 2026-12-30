@@ -41,4 +41,10 @@ export class CreateAddressDto {
   @IsOptional()
   @IsBoolean()
   isDefault?: boolean;
+
+  // Accepté pour compatibilité avec les anciennes sessions navigateur (ignoré en base, l'adresse est liée au compte utilisateur).
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  email?: string;
 }
