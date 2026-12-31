@@ -17,7 +17,7 @@ export function PricingSettingsPage() {
     adEssentialMonthlyFeeUsd: 29,
     adProCarouselMonthlyFeeUsd: 59,
     defaultCommissionPercent: 5,
-    paymentTransactionFeePercent: 3.5,
+    paymentTransactionFeePercent: 0,
     allowImmediateVendorWithdrawal: false,
   });
   const [loading, setLoading] = useState(true);
@@ -359,7 +359,7 @@ export function PricingSettingsPage() {
                     <Percent className="w-4 h-4 text-brume/40 absolute right-3.5 top-3" />
                   </div>
                   <p className="mt-1.5 text-[11px] text-brume/60 leading-relaxed">
-                    Pourcentage affiché au client avant validation et ajouté exactement au montant débité sur son compte Airtel, M-Pesa, Orange, MTN ou Carte (par défaut 3.5%).
+                    Laissez à <strong>0 %</strong> tant que <strong>MaishaPay (~3,5 %)</strong> prélève ses propres frais, pour éviter tout double prélèvement. Si vous saisissez un taux supérieur à 0 % (ex. 1,5 % ou 2 %), ce pourcentage ZandoGo sera automatiquement affiché au client et ajouté au montant transmis pour votre bénéfice.
                   </p>
                 </div>
 

@@ -49,7 +49,7 @@ export function AdminAnalyticsPage() {
               Analyses & Diagrammes Super Admin (RDC & Environs)
             </h1>
             <p className="mt-1 text-xs text-brume/70">
-              Volume GMV, frais de transaction configurables ({analytics?.kpis.paymentTransactionFeePercent ?? 3.5}%), répartition par opérateur Mobile Money / Carte et performance par boutique.
+              Volume GMV, frais de transaction historiques ({analytics?.kpis.paymentTransactionFeePercent ?? 0}%), répartition par opérateur Mobile Money / Carte et performance par boutique.
             </p>
           </div>
 
@@ -58,7 +58,7 @@ export function AdminAnalyticsPage() {
               to="/admin/pricing"
               className="px-4 py-2 rounded-card bg-white/10 hover:bg-white/15 text-brume text-xs font-display font-semibold border border-white/15 transition"
             >
-              Modifier taux ({analytics?.kpis.paymentTransactionFeePercent ?? 3.5}%)
+              Tarifs & Commissions ({analytics?.kpis.paymentTransactionFeePercent ?? 0}%)
             </Link>
             <Link
               to="/admin/stores"

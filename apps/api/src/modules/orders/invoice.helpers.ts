@@ -140,7 +140,7 @@ export function buildOfficialInvoicePayload(input: {
   const baseTotal = Number((input.subtotalUsd + input.deliveryFeeUsd).toFixed(2));
   const computedCharges = computePaymentTotals(
     baseTotal,
-    input.transactionFeePercent ?? (isCod ? 0 : 3.5),
+    input.transactionFeePercent ?? 0,
     isCod,
   );
   const feePct =

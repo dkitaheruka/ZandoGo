@@ -110,8 +110,12 @@ export class PaymentsService {
       : Number(order.total);
     const isCash = dto.methodCode === 'CASH_ON_DELIVERY';
     const pricing = await this.finance.getPlatformPricing();
-    const transactionFeePercent = isCash ? 0 : Number(pricing.paymentTransactionFeePercent ?? 3.5);
-    const transactionFeeAmount = isCash
+    // Par défaut 0 % (MaishaPay applique déjà ses propres frais ~3,5 %).
+    // Si l’admin configure un taux > 0 % dans Tarifs & Commissions, il est ajouté ici pour le bénéfice ZandoGo.
+    const transactionFeePercent = isCash
+      ? 0
+      : Math.max(0, Number(pricing.paymentTransactionFeePercent ?? 0));
+    const transactionFeeAmount = isCash || transactionFeePercent <= 0
       ? 0
       : Number((baseTotal * (transactionFeePercent / 100)).toFixed(2));
     const chargedTotal = Number((baseTotal + transactionFeeAmount).toFixed(2));
@@ -317,6 +321,9 @@ export class PaymentsService {
 
       let mpRes: MaishaPayNormalizedResult;
       try {
+        this.logger.log(
+          `MaishaPay C2B init order=${order.orderNumber} provider=${provider} currency=${order.currency} baseTotal=${baseTotal} feePercent=${transactionFeePercent} feeAmount=${transactionFeeAmount} chargedTotal=${chargedTotal}`,
+        );
         mpRes = await this.maishapay.initiateMobileMoneyPayment({
           transactionReference: transaction.id,
           amount: chargedTotal,
@@ -840,10 +847,12 @@ export class PaymentsService {
     const confirmedAt = new Date();
     const pricing = await this.finance.getPlatformPricing().catch(() => null);
     const immediatePayout = Boolean(pricing?.allowImmediateVendorWithdrawal);
+    const txAmountNum = Number(transaction.amount || 0);
+    const txBaseNum = Number((transaction as { baseAmount?: unknown }).baseAmount ?? 0);
     const feePercent =
-      transaction.methodCode === 'CASH_ON_DELIVERY'
+      transaction.methodCode === 'CASH_ON_DELIVERY' || txBaseNum <= 0 || txAmountNum <= txBaseNum
         ? 0
-        : Number(pricing?.paymentTransactionFeePercent ?? 3.5);
+        : Number((((txAmountNum - txBaseNum) / txBaseNum) * 100).toFixed(2));
     const paymentRef =
       transaction.providerReference || `ZG-REF-${transaction.id.slice(-8).toUpperCase()}`;
 

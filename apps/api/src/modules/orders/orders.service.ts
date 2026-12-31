@@ -741,7 +741,7 @@ export class OrdersService {
       (await this.prisma.platformSetting.findUnique({ where: { key: 'platform_pricing' } }));
     const configuredFeePct = Number(
       (pricingSetting?.value as { paymentTransactionFeePercent?: number } | null)
-        ?.paymentTransactionFeePercent ?? 3.5,
+        ?.paymentTransactionFeePercent ?? 0,
     );
 
     const latestPayment = order.paymentTransactions[0];

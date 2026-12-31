@@ -22,7 +22,7 @@ export function computePaymentTotals(
       chargedTotal: Number(baseTotal.toFixed(2)),
     };
   }
-  const transactionFeePercent = Math.max(0, Number(feePercentRaw ?? 3.5));
+  const transactionFeePercent = Math.max(0, Number(feePercentRaw ?? 0));
   const transactionFeeAmount = Number((baseTotal * (transactionFeePercent / 100)).toFixed(2));
   const chargedTotal = Number((baseTotal + transactionFeeAmount).toFixed(2));
   return {

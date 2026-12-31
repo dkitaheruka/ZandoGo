@@ -42,7 +42,7 @@ const DEFAULT_PRICING: Omit<PlatformPricingConfig, 'updatedAt'> = {
   adEssentialMonthlyFeeUsd: 29,
   adProCarouselMonthlyFeeUsd: 59,
   defaultCommissionPercent: 5,
-  paymentTransactionFeePercent: 3.5,
+  paymentTransactionFeePercent: 0,
   allowImmediateVendorWithdrawal: false,
 };
 

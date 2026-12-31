@@ -12,7 +12,7 @@ import { NotificationsGateway } from '../src/modules/realtime/notifications.gate
 import { WalletsService } from '../src/modules/wallets/wallets.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 
-function createPaymentService() {
+function createPaymentService(feePercent = 0) {
   const order = {
     id: 'order-1',
     orderNumber: 'ZG-TEST-1',
@@ -101,7 +101,7 @@ function createPaymentService() {
     { get: () => undefined } as unknown as ConfigService,
     {
       getPlatformPricing: async () => ({
-        paymentTransactionFeePercent: 3.5,
+        paymentTransactionFeePercent: feePercent,
       }),
     } as unknown as FinanceService,
     {} as AssistantService,
@@ -120,18 +120,20 @@ const payment = {
 } as InitiatePaymentDto;
 
 describe('Delivery fee supplement payment', () => {
-  it('charges only the unpaid difference and prevents a duplicate payment attempt', async () => {
-    const { service, delivery, createdTransactions } = createPaymentService();
+  it('charges only the unpaid difference when admin fee is 0% and prevents duplicate payment attempts', async () => {
+    const { service, delivery, createdTransactions } = createPaymentService(0);
     const result = await service.initiatePayment(customer, payment);
 
     expect(result.baseTotal).toBe(2);
-    expect(result.chargedTotal).toBe(2.07);
+    expect(result.transactionFeePercent).toBe(0);
+    expect(result.transactionFeeAmount).toBe(0);
+    expect(result.chargedTotal).toBe(2);
     expect(createdTransactions).toHaveLength(1);
     expect(createdTransactions[0]).toMatchObject({
       purpose: 'DELIVERY_FEE_ADJUSTMENT',
       deliveryId: 'delivery-1',
       baseAmount: 2,
-      amount: 2.07,
+      amount: 2,
     });
     expect(delivery.feeNegotiationStatus).toBe('PAYMENT_PENDING');
 
@@ -139,5 +141,19 @@ describe('Delivery fee supplement payment', () => {
       'Aucun supplément de livraison n’attend votre approbation.',
     );
     expect(createdTransactions).toHaveLength(1);
+  });
+
+  it('adds the admin-configured future ZandoGo percentage when set above 0%', async () => {
+    const { service, createdTransactions } = createPaymentService(2);
+    const result = await service.initiatePayment(customer, payment);
+
+    expect(result.baseTotal).toBe(2);
+    expect(result.transactionFeePercent).toBe(2);
+    expect(result.transactionFeeAmount).toBe(0.04);
+    expect(result.chargedTotal).toBe(2.04);
+    expect(createdTransactions[0]).toMatchObject({
+      baseAmount: 2,
+      amount: 2.04,
+    });
   });
 });

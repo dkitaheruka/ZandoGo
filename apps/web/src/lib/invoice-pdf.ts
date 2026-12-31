@@ -420,7 +420,7 @@ export function buildFallbackInvoiceFromOrder(
     items.length > 0
       ? Number(items.reduce((s, it) => s + it.totalPriceUsd, 0).toFixed(2))
       : Number(Math.max(0, Number(order.total || 0) - deliveryFeeUsd).toFixed(2));
-  const feePct = Number(order.transactionFeePercent ?? 3.5);
+  const feePct = Number(order.transactionFeePercent ?? 0);
   const feeAmt = Number(
     order.transactionFeeAmount ?? (((itemsSubtotalUsd + deliveryFeeUsd) * feePct) / 100).toFixed(2),
   );

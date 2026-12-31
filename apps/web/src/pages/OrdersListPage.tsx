@@ -715,28 +715,55 @@ export function OrdersListPage() {
                       const pct =
                         selectedMethod === 'CASH_ON_DELIVERY'
                           ? 0
-                          : Number(pricing?.paymentTransactionFeePercent ?? 3.5);
+                          : Math.max(0, Number(pricing?.paymentTransactionFeePercent ?? 0));
                       const baseAmt = Number(order.total || 0);
-                      const feeAmt = Number(((baseAmt * pct) / 100).toFixed(2));
+                      const feeAmt = pct > 0 ? Number(((baseAmt * pct) / 100).toFixed(2)) : 0;
                       const exactAmt = Number((baseAmt + feeAmt).toFixed(2));
                       return (
                         <>
                           <div className="p-3 rounded-card bg-white border border-encre/15 text-xs space-y-1">
-                            <div className="flex justify-between text-encre/70">
-                              <span>Sous-total commande</span>
-                              <span className="font-mono">{formatPrimaryPrice(baseAmt)}</span>
-                            </div>
-                            <div className="flex justify-between text-encre/70">
-                              <span>Frais de transaction paiement ({pct}%)</span>
-                              <span className="font-mono">+{formatPrimaryPrice(feeAmt)}</span>
-                            </div>
-                            <div className="flex justify-between font-display font-bold text-nuit pt-1 border-t border-encre/10">
-                              <span>Total exact envoyé à l’opérateur (écran PIN)</span>
+                            {pct > 0 && (
+                              <>
+                                <div className="flex justify-between text-encre/70">
+                                  <span>Sous-total commande</span>
+                                  <span className="font-mono">{formatPrimaryPrice(baseAmt)}</span>
+                                </div>
+                                <div className="flex justify-between text-encre/70">
+                                  <span>Frais de service ZandoGo ({pct}%)</span>
+                                  <span className="font-mono">+{formatPrimaryPrice(feeAmt)}</span>
+                                </div>
+                              </>
+                            )}
+                            <div
+                              className={`flex justify-between font-display font-bold text-nuit ${
+                                pct > 0 ? 'pt-1 border-t border-encre/10' : ''
+                              }`}
+                            >
+                              <span>
+                                {selectedMethod === 'CASH_ON_DELIVERY'
+                                  ? 'Total à régler à la livraison'
+                                  : 'Total ZandoGo transmis au paiement'}
+                              </span>
                               <span className="text-seve">{formatPrimaryPrice(exactAmt)}</span>
                             </div>
                             {selectedMethod !== 'CASH_ON_DELIVERY' && (
                               <p className="text-[11px] text-encre/60 leading-snug pt-0.5">
-                                Paiement traité via <strong>MaishaPay</strong> : sur l’écran de saisie du code PIN, le nom affiché sera <strong>MaishaPay</strong>. Des frais réseau opérateur peuvent aussi s’ajouter.
+                                {selectedMethod === 'CARD_STRIPE' ? (
+                                  <>
+                                    {pct > 0
+                                      ? `Ce total inclut les frais ZandoGo (${pct} %). `
+                                      : 'ZandoGo n’ajoute aucun frais (0 %). '}
+                                    Des frais de passerelle ou bancaires peuvent être appliqués lors du paiement.
+                                  </>
+                                ) : (
+                                  <>
+                                    Paiement traité via <strong>MaishaPay</strong> : sur l’écran de saisie du code PIN, le nom affiché sera <strong>MaishaPay</strong>.{' '}
+                                    {pct > 0
+                                      ? `Ce total inclut les frais ZandoGo (${pct} %).`
+                                      : 'ZandoGo n’ajoute aucun frais (0 %).'}{' '}
+                                    Les frais <strong>MaishaPay (~3,5 %)</strong> et éventuels frais opérateur sont calculés directement par MaishaPay.
+                                  </>
+                                )}
                               </p>
                             )}
                           </div>

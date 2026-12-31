@@ -200,6 +200,7 @@ describe('official downloadable invoice & PDF proof', () => {
       paidAt: '2026-11-19T10:02:00.000Z',
       subtotalUsd: 100,
       deliveryFeeUsd: 5,
+      transactionFeePercent: 3.5,
       exchangeRateUsdToCdf: 2850,
       isPaid: true,
       paymentMethodCode: 'MOBILE_MONEY_AIRTEL',

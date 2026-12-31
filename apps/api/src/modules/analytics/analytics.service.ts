@@ -114,11 +114,18 @@ export class AnalyticsService {
         sum + order.subOrders.reduce((orderSum, subOrder) => orderSum + Number(subOrder.commissionAmount || 0), 0),
       0,
     );
-    const txFeeRate = Number(pricing.paymentTransactionFeePercent ?? 3.5) / 100;
+    const txFeeRate = Number(pricing.paymentTransactionFeePercent ?? 0) / 100;
     const totalTransactionFeesUsd = Number(
       txs
         .filter((t) => t.status === 'SUCCESS' && t.methodCode !== 'CASH_ON_DELIVERY')
-        .reduce((s, t) => s + Number(t.amount) * (txFeeRate / (1 + txFeeRate)), 0)
+        .reduce((s, t) => {
+          const amount = Number(t.amount || 0);
+          const base = Number((t as { baseAmount?: unknown }).baseAmount);
+          if (Number.isFinite(base) && base > 0) {
+            return s + Math.max(0, amount - base);
+          }
+          return txFeeRate > 0 ? s + amount * (txFeeRate / (1 + txFeeRate)) : s;
+        }, 0)
         .toFixed(2),
     );
 

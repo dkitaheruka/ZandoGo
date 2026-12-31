@@ -256,6 +256,12 @@ export class MaishaPayService {
       }
 
       const d = raw.data;
+      const dExtra = d as Record<string, unknown> | undefined;
+      if (dExtra && (dExtra.amount !== undefined || dExtra.frais !== undefined || dExtra.total !== undefined)) {
+        this.logger.log(
+          `MaishaPay C2B resp ref=${params.transactionReference} sent=${params.amount} ${params.currency} respAmount=${String(dExtra.amount ?? '')} respFrais=${String(dExtra.frais ?? '')} respTotal=${String(dExtra.total ?? '')}`,
+        );
+      }
       const txId =
         (d?.transaction_id !== undefined ? String(d.transaction_id) : undefined) ||
         (d?.transactionId !== undefined ? String(d.transactionId) : undefined) ||

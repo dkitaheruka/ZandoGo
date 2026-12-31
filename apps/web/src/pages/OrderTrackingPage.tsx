@@ -327,8 +327,11 @@ export function OrderTrackingPage() {
       Number(delivery.basePaidFee)
     ).toFixed(2),
   );
-  const feeTxPercent = Number(pricing?.paymentTransactionFeePercent ?? 3.5);
-  const feeTxAmount = feeSupplement > 0 ? Number(((feeSupplement * feeTxPercent) / 100).toFixed(2)) : 0;
+  const feeTxPercent = Math.max(0, Number(pricing?.paymentTransactionFeePercent ?? 0));
+  const feeTxAmount =
+    feeSupplement > 0 && feeTxPercent > 0
+      ? Number(((feeSupplement * feeTxPercent) / 100).toFixed(2))
+      : 0;
   const feeExactTotal = feeSupplement > 0 ? Number((feeSupplement + feeTxAmount).toFixed(2)) : 0;
 
   // SVG Route Coordinates (start at 75,215 -> curve -> end at 525,75)
@@ -433,24 +436,36 @@ export function OrderTrackingPage() {
           {feeSupplement > 0 ? (
             <div className="space-y-3">
               <div className="rounded-card border border-encre/15 bg-white p-3 text-xs space-y-1.5">
-                <div className="flex items-center justify-between text-encre/75">
-                  <span>Supplément de livraison</span>
-                  <span className="font-mono font-semibold text-nuit tabular-nums">
-                    ${feeSupplement.toFixed(2)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-encre/75">
-                  <span>Frais de transaction paiement ({feeTxPercent}%)</span>
-                  <span className="font-mono font-semibold text-nuit tabular-nums">
-                    +${feeTxAmount.toFixed(2)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between pt-1.5 border-t border-encre/10 font-display font-bold text-nuit">
-                  <span>Total exact envoyé à l’opérateur (écran PIN)</span>
+                {feeTxPercent > 0 && (
+                  <>
+                    <div className="flex items-center justify-between text-encre/75">
+                      <span>Supplément de livraison</span>
+                      <span className="font-mono font-semibold text-nuit tabular-nums">
+                        ${feeSupplement.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-encre/75">
+                      <span>Frais de service ZandoGo ({feeTxPercent}%)</span>
+                      <span className="font-mono font-semibold text-nuit tabular-nums">
+                        +${feeTxAmount.toFixed(2)}
+                      </span>
+                    </div>
+                  </>
+                )}
+                <div
+                  className={`flex items-center justify-between font-display font-bold text-nuit ${
+                    feeTxPercent > 0 ? 'pt-1.5 border-t border-encre/10' : ''
+                  }`}
+                >
+                  <span>Supplément ZandoGo transmis au paiement</span>
                   <span className="text-sm text-seve tabular-nums">${feeExactTotal.toFixed(2)}</span>
                 </div>
                 <p className="text-[11px] text-encre/60 leading-snug pt-0.5">
-                  Paiement traité via <strong>MaishaPay</strong> : sur l’écran de saisie du code PIN, le nom affiché sera <strong>MaishaPay</strong>. Des frais réseau opérateur peuvent aussi s’ajouter.
+                  Paiement traité via <strong>MaishaPay</strong> : sur l’écran de saisie du code PIN, le nom affiché sera <strong>MaishaPay</strong>.{' '}
+                  {feeTxPercent > 0
+                    ? `Ce total inclut les frais ZandoGo (${feeTxPercent} %).`
+                    : 'ZandoGo n’ajoute aucun frais (0 %).'}{' '}
+                  Les frais <strong>MaishaPay (~3,5 %)</strong> et éventuels frais opérateur sont calculés directement par MaishaPay.
                 </p>
               </div>
               <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] items-end">

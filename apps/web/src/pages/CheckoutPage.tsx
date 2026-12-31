@@ -292,8 +292,9 @@ export function CheckoutPage() {
   }
 
   const txFeePercent =
-    method === 'CASH_ON_DELIVERY' ? 0 : Number(pricing?.paymentTransactionFeePercent ?? 3.5);
-  const txFeeAmount = Number((orderTotal * (txFeePercent / 100)).toFixed(2));
+    method === 'CASH_ON_DELIVERY' ? 0 : Math.max(0, Number(pricing?.paymentTransactionFeePercent ?? 0));
+  const txFeeAmount =
+    txFeePercent > 0 ? Number((orderTotal * (txFeePercent / 100)).toFixed(2)) : 0;
   const exactDebitedTotal = Number((orderTotal + txFeeAmount).toFixed(2));
 
   async function handleConfirmAddress() {
@@ -1082,9 +1083,10 @@ export function CheckoutPage() {
                 ? activeVendorFixedFee
                 : Number(selectedDelivery?.feeUsd || 0);
               const step1BaseUsd = Number((step1ItemsUsd + step1DeliveryUsd).toFixed(2));
-              const step1FeePct = Number(pricing?.paymentTransactionFeePercent ?? 3.5);
-              const step1FeeUsd = Number(((step1BaseUsd * step1FeePct) / 100).toFixed(2));
-              const step1TotalWithFeeUsd = Number((step1BaseUsd + step1FeeUsd).toFixed(2));
+              const step1FeePct = Math.max(0, Number(pricing?.paymentTransactionFeePercent ?? 0));
+              const step1FeeUsd =
+                step1FeePct > 0 ? Number(((step1BaseUsd * step1FeePct) / 100).toFixed(2)) : 0;
+              const step1TotalUsd = Number((step1BaseUsd + step1FeeUsd).toFixed(2));
               return (
                 <div className="pt-2 border-t border-encre/10 space-y-1.5 text-xs text-encre/70">
                   <div className="flex items-center justify-between">
@@ -1099,20 +1101,30 @@ export function CheckoutPage() {
                       {initialDeliveryFee === 0 ? 'Gratuit ($0)' : formatPrimaryPrice(step1DeliveryUsd)}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between">
-                    <span>Frais de transaction paiement ({step1FeePct}%) :</span>
-                    <span className="font-mono font-semibold text-nuit tabular-nums">
-                      +{formatPrimaryPrice(step1FeeUsd)}
-                    </span>
-                  </div>
+                  {step1FeePct > 0 && (
+                    <div className="flex items-center justify-between">
+                      <span>Frais de service ZandoGo ({step1FeePct}%) :</span>
+                      <span className="font-mono font-semibold text-nuit tabular-nums">
+                        +{formatPrimaryPrice(step1FeeUsd)}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between pt-1.5 border-t border-encre/10 text-nuit font-display font-bold">
-                    <span>Total estimé à payer (hors espèces) :</span>
+                    <span>
+                      {step1FeePct > 0
+                        ? 'Total ZandoGo (hors frais MaishaPay) :'
+                        : 'Total de la commande (hors frais MaishaPay) :'}
+                    </span>
                     <span className="text-sm text-seve tabular-nums">
-                      {formatPrimaryPrice(step1TotalWithFeeUsd)}
+                      {formatPrimaryPrice(step1TotalUsd)}
                     </span>
                   </div>
                   <p className="text-[11px] text-encre/60 leading-snug">
-                    Paiement Mobile Money traité via <strong>MaishaPay</strong> : le message de demande de code PIN affichera le nom <strong>MaishaPay</strong>. Des frais opérateur peuvent aussi s’ajouter.
+                    Paiement traité via <strong>MaishaPay</strong> : sur l’écran de saisie du code PIN, le nom affiché sera <strong>MaishaPay</strong>.{' '}
+                    {step1FeePct > 0
+                      ? `Ce total inclut les frais ZandoGo (${step1FeePct} %).`
+                      : 'ZandoGo n’ajoute aucun frais (0 %).'}{' '}
+                    Les frais <strong>MaishaPay (~3,5 %)</strong> et éventuels frais opérateur sont calculés directement par MaishaPay.
                   </p>
                 </div>
               );
@@ -1164,17 +1176,19 @@ export function CheckoutPage() {
             </div>
 
             <div className="pt-2.5 border-t border-encre/10 space-y-1.5 text-xs">
-              <div className="flex items-center justify-between text-encre/75">
-                <span>
-                  Frais de transaction paiement ({txFeePercent}%)
-                </span>
-                <span className="font-mono font-semibold text-nuit tabular-nums">
-                  +{formatPrimaryPrice(txFeeAmount)}
-                </span>
-              </div>
-              <div className="flex items-center justify-between pt-2 border-t border-encre/10">
+              {txFeePercent > 0 && (
+                <div className="flex items-center justify-between text-encre/75">
+                  <span>Frais de service ZandoGo ({txFeePercent}%)</span>
+                  <span className="font-mono font-semibold text-nuit tabular-nums">
+                    +{formatPrimaryPrice(txFeeAmount)}
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center justify-between pt-1">
                 <span className="font-display font-bold text-nuit text-sm">
-                  Total exact envoyé à l’opérateur (écran PIN)
+                  {method === 'CASH_ON_DELIVERY'
+                    ? 'Total à régler en espèces à la livraison'
+                    : 'Total ZandoGo transmis au paiement'}
                 </span>
                 <span className="font-display text-xl font-extrabold text-seve tabular-nums">
                   {formatPrimaryPrice(exactDebitedTotal)}
@@ -1184,11 +1198,18 @@ export function CheckoutPage() {
                 <p className="text-[11px] text-encre/60 leading-snug">
                   {method === 'CARD_STRIPE' ? (
                     <>
-                      Ce montant inclut déjà les frais de transaction ({txFeePercent}%).
+                      {txFeePercent > 0
+                        ? `Ce total inclut les frais ZandoGo (${txFeePercent} %). `
+                        : 'ZandoGo n’ajoute aucun frais de transaction (0 %). '}
+                      Des frais de passerelle ou bancaires peuvent être appliqués lors du paiement.
                     </>
                   ) : (
                     <>
-                      Paiement traité via <strong>MaishaPay</strong> : sur l’écran de saisie du code PIN, le nom affiché sera <strong>MaishaPay</strong>. Ce montant inclut déjà les frais ZandoGo ({txFeePercent}%) ; des frais réseau opérateur peuvent aussi s’ajouter.
+                      Paiement traité via <strong>MaishaPay</strong> : sur l’écran de saisie du code PIN, le nom affiché sera <strong>MaishaPay</strong>.{' '}
+                      {txFeePercent > 0
+                        ? `Ce total inclut les frais ZandoGo (${txFeePercent} %).`
+                        : 'ZandoGo n’ajoute aucun frais (0 %).'}{' '}
+                      Les frais <strong>MaishaPay (~3,5 %)</strong> et éventuels frais opérateur sont calculés directement par MaishaPay.
                     </>
                   )}
                 </p>
