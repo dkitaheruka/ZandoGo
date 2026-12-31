@@ -10,6 +10,7 @@ import { AssistantService } from './assistant.service';
 import {
   AnalyzeDisputeDto,
   AssistantChatDto,
+  GenerateBroadcastDraftDto,
   GenerateProductDescriptionDto,
   SmartSearchDto,
   SuggestReplyDto,
@@ -119,5 +120,13 @@ export class AssistantController {
   @Post('disputes/:id/analyze')
   analyzeDispute(@Param('id') id: string, @Body() dto: AnalyzeDisputeDto) {
     return this.assistant.analyzeDispute(id, dto?.preferredModel);
+  }
+
+  @Throttle({ default: { limit: 15, ttl: 60_000 } })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleName.ADMIN, RoleName.SUPER_ADMIN)
+  @Post('broadcast-draft')
+  generateBroadcastDraft(@Body() dto: GenerateBroadcastDraftDto) {
+    return this.assistant.composeBroadcastDrafts(dto);
   }
 }

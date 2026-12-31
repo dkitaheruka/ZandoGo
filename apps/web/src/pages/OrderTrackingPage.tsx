@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { getSocket } from '../lib/socket';
-import type { DeliveryJob } from '../lib/types';
+import type { DeliveryJob, PlatformPricing } from '../lib/types';
 
 const STEPS: { key: DeliveryJob['status']; label: string; desc: string }[] = [
   { key: 'ASSIGNED', label: 'Coursier assigné', desc: 'En route vers la boutique pour enlèvement' },
@@ -60,6 +60,16 @@ export function OrderTrackingPage() {
   const [feePaymentId, setFeePaymentId] = useState<string | null>(null);
   const [feePaymentMethod, setFeePaymentMethod] = useState<FeePaymentMethod>('MOBILE_MONEY_MPESA');
   const [feePaymentPhone, setFeePaymentPhone] = useState('');
+  const [pricing, setPricing] = useState<PlatformPricing | null>(null);
+
+  useEffect(() => {
+    api
+      .get<PlatformPricing>('/platform/pricing')
+      .then(({ data }) => {
+        if (data) setPricing(data);
+      })
+      .catch(() => {});
+  }, []);
 
   const applySelectedDelivery = useCallback((job: DeliveryJob) => {
     setDelivery(job);
@@ -317,6 +327,9 @@ export function OrderTrackingPage() {
       Number(delivery.basePaidFee)
     ).toFixed(2),
   );
+  const feeTxPercent = Number(pricing?.paymentTransactionFeePercent ?? 3.5);
+  const feeTxAmount = feeSupplement > 0 ? Number(((feeSupplement * feeTxPercent) / 100).toFixed(2)) : 0;
+  const feeExactTotal = feeSupplement > 0 ? Number((feeSupplement + feeTxAmount).toFixed(2)) : 0;
 
   // SVG Route Coordinates (start at 75,215 -> curve -> end at 525,75)
   const p0 = { x: 75, y: 215 };
@@ -418,40 +431,63 @@ export function OrderTrackingPage() {
           </div>
 
           {feeSupplement > 0 ? (
-            <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] items-end">
-              <label className="block text-xs font-semibold text-nuit">
-                Moyen de paiement
-                <select
-                  value={feePaymentMethod}
-                  onChange={(event) => setFeePaymentMethod(event.target.value as FeePaymentMethod)}
-                  className="mt-1 block w-full rounded-card border border-encre/20 bg-white px-3 py-2 text-sm"
-                  disabled={feePaymentBusy || Boolean(feePaymentId)}
+            <div className="space-y-3">
+              <div className="rounded-card border border-encre/15 bg-white p-3 text-xs space-y-1.5">
+                <div className="flex items-center justify-between text-encre/75">
+                  <span>Supplément de livraison</span>
+                  <span className="font-mono font-semibold text-nuit tabular-nums">
+                    ${feeSupplement.toFixed(2)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-encre/75">
+                  <span>Frais de transaction paiement ({feeTxPercent}%)</span>
+                  <span className="font-mono font-semibold text-nuit tabular-nums">
+                    +${feeTxAmount.toFixed(2)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between pt-1.5 border-t border-encre/10 font-display font-bold text-nuit">
+                  <span>Total exact envoyé à l’opérateur (écran PIN)</span>
+                  <span className="text-sm text-seve tabular-nums">${feeExactTotal.toFixed(2)}</span>
+                </div>
+                <p className="text-[11px] text-encre/60 leading-snug pt-0.5">
+                  Paiement traité via <strong>MaishaPay</strong> : sur l’écran de saisie du code PIN, le nom affiché sera <strong>MaishaPay</strong>. Des frais réseau opérateur peuvent aussi s’ajouter.
+                </p>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] items-end">
+                <label className="block text-xs font-semibold text-nuit">
+                  Moyen de paiement
+                  <select
+                    value={feePaymentMethod}
+                    onChange={(event) => setFeePaymentMethod(event.target.value as FeePaymentMethod)}
+                    className="mt-1 block w-full rounded-card border border-encre/20 bg-white px-3 py-2 text-sm"
+                    disabled={feePaymentBusy || Boolean(feePaymentId)}
+                  >
+                    <option value="MOBILE_MONEY_MPESA">M-Pesa</option>
+                    <option value="MOBILE_MONEY_AIRTEL">Airtel Money</option>
+                    <option value="MOBILE_MONEY_ORANGE">Orange Money</option>
+                    <option value="MOBILE_MONEY_MTN">MTN MoMo</option>
+                  </select>
+                </label>
+                <label className="block text-xs font-semibold text-nuit">
+                  Numéro Mobile Money
+                  <input
+                    type="tel"
+                    value={feePaymentPhone}
+                    onChange={(event) => setFeePaymentPhone(event.target.value)}
+                    placeholder="+243..."
+                    className="mt-1 block w-full rounded-card border border-encre/20 bg-white px-3 py-2 text-sm"
+                    disabled={feePaymentBusy || Boolean(feePaymentId)}
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void approveDeliveryFee()}
+                  disabled={feePaymentBusy || Boolean(feePaymentId) || !feePaymentPhone.trim()}
+                  className="rounded-card bg-seve px-4 py-2.5 text-sm font-display font-bold text-white disabled:opacity-50"
                 >
-                  <option value="MOBILE_MONEY_MPESA">M-Pesa</option>
-                  <option value="MOBILE_MONEY_AIRTEL">Airtel Money</option>
-                  <option value="MOBILE_MONEY_ORANGE">Orange Money</option>
-                  <option value="MOBILE_MONEY_MTN">MTN MoMo</option>
-                </select>
-              </label>
-              <label className="block text-xs font-semibold text-nuit">
-                Numéro Mobile Money
-                <input
-                  type="tel"
-                  value={feePaymentPhone}
-                  onChange={(event) => setFeePaymentPhone(event.target.value)}
-                  placeholder="+243..."
-                  className="mt-1 block w-full rounded-card border border-encre/20 bg-white px-3 py-2 text-sm"
-                  disabled={feePaymentBusy || Boolean(feePaymentId)}
-                />
-              </label>
-              <button
-                type="button"
-                onClick={() => void approveDeliveryFee()}
-                disabled={feePaymentBusy || Boolean(feePaymentId) || !feePaymentPhone.trim()}
-                className="rounded-card bg-seve px-4 py-2.5 text-sm font-display font-bold text-white disabled:opacity-50"
-              >
-                {feePaymentBusy ? 'Traitement…' : `Approuver et payer $${feeSupplement.toFixed(2)}`}
-              </button>
+                  {feePaymentBusy ? 'Traitement…' : `Approuver et payer $${feeExactTotal.toFixed(2)}`}
+                </button>
+              </div>
             </div>
           ) : feeSupplement === 0 ? (
             <button
@@ -484,7 +520,7 @@ export function OrderTrackingPage() {
 
       {delivery.feeNegotiationStatus === 'PAYMENT_PENDING' && (
         <p className="rounded-card border border-safran/40 bg-safran/10 p-4 text-sm text-nuit">
-          Paiement du supplément en cours de vérification. La course reste bloquée jusqu’à la confirmation du fournisseur de paiement.
+          Paiement du supplément en cours de vérification via <strong>MaishaPay</strong> (validez la demande au nom de MaishaPay avec votre code PIN). La course reste bloquée jusqu’à la confirmation du paiement.
         </p>
       )}
 

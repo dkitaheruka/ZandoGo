@@ -146,8 +146,29 @@ export function NotificationsBell({ variant = 'header' }: { variant?: 'header' |
                   n.isRead ? '' : 'bg-safran/10'
                 }`}
               >
+                {n.type === 'admin.broadcast' && (
+                  <span className="inline-block mb-1 px-1.5 py-0.5 rounded bg-safran/25 text-nuit text-[9px] font-mono font-bold uppercase tracking-wider">
+                    Annonce officielle
+                  </span>
+                )}
                 <p className="text-xs font-semibold text-nuit">{n.title}</p>
                 <p className="text-xs text-encre/65 mt-0.5 break-words">{n.body}</p>
+                {typeof n.data?.route === 'string' &&
+                  n.data.route.startsWith('/') &&
+                  !n.data.route.startsWith('//') && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void markRead(n);
+                        setOpen(false);
+                        navigate(n.data!.route as string);
+                      }}
+                      className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-card bg-seve hover:bg-seve/90 text-brume text-[11px] font-display font-bold transition"
+                    >
+                      <span>Ouvrir</span>
+                    </button>
+                  )}
                 {n.actionUrl && (
                   <a
                     href={n.actionUrl}

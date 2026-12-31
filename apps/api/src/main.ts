@@ -83,7 +83,7 @@ async function bootstrap() {
     },
     credentials: true, // nécessaire pour le cookie httpOnly du refresh token
     methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'Accept'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'X-Requested-With'],
   });
 
   const port = process.env.PORT ?? 3000;

@@ -301,9 +301,10 @@ export function CheckoutPage() {
     if (!onlyDigitalInCart && showNewAddress) {
       const commune = newAddressDraft.commune.trim();
       const quartier = newAddressDraft.quartier.trim();
-      if (!commune || !quartier) {
+      const hasGps = Boolean(newAddressDraft.coords);
+      if (!hasGps && (!commune || !quartier)) {
         if (!targetAddressId) {
-          setMessage('Indiquez au moins la commune et le quartier dans le formulaire d’adresse ci-dessus.');
+          setMessage('Indiquez votre commune et votre quartier, ou cliquez sur « Utiliser ma position actuelle ».');
           return;
         }
       } else {
@@ -312,9 +313,9 @@ export function CheckoutPage() {
         try {
           const coords = newAddressDraft.coords || { lat: -1.6741, lng: 29.2285 };
           const { data: createdAddr } = await api.post<Address>('/users/me/addresses', {
-            commune,
-            quartier,
-            referencePoint: newAddressDraft.referencePoint.trim(),
+            commune: commune || 'Position GPS',
+            quartier: quartier || `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`,
+            referencePoint: newAddressDraft.referencePoint.trim() || undefined,
             latitude: coords.lat,
             longitude: coords.lng,
             isDefault: true,
@@ -528,7 +529,7 @@ export function CheckoutPage() {
         setPaymentPending(true);
         setMessage(
           data.message ||
-            `Demande envoyée. La commande reste en attente jusqu’à confirmation du paiement.${ussdNote}`,
+            `Demande envoyée via MaishaPay : validez le paiement au nom de MaishaPay avec votre code PIN. La commande reste en attente jusqu’à confirmation.${ussdNote}`,
         );
       } else {
         setMessage(data.message || 'Le fournisseur n’a pas confirmé le paiement. La commande reste impayée.');
@@ -675,9 +676,15 @@ export function CheckoutPage() {
             </p>
           )}
           <div className="flex flex-wrap items-center justify-between gap-2 py-1">
-            <strong className="text-nuit font-semibold">Opérateur & Référence :</strong>
+            <strong className="text-nuit font-semibold">Opérateur &amp; Référence :</strong>
             <PaymentOperatorBadge operator={paidOperator || method} refCode={paymentRef} />
           </div>
+          {(paidOperator || method) !== 'CASH_ON_DELIVERY' && (paidOperator || method) !== 'CARD_STRIPE' && (
+            <p>
+              <strong className="text-nuit font-semibold">Passerelle de paiement :</strong>{' '}
+              <span className="font-semibold text-seve">MaishaPay</span>
+            </p>
+          )}
           {ussdCode && (
             <p className="flex items-center justify-between gap-2 text-nuit">
               <strong className="font-semibold">Code USSD opérateur :</strong>
@@ -1064,17 +1071,57 @@ export function CheckoutPage() {
               </select>
             </div>
 
-            <div className="pt-2 border-t border-encre/10 flex items-center justify-between text-xs text-encre/60">
-              <span>Frais de livraison :</span>
-              <span className="font-display font-semibold text-nuit tabular-nums">
-                {initialDeliveryFee === 0 ? 'Gratuit ($0)' : `${initialDeliveryFee} ${currency}`}
-              </span>
-            </div>
+            {(() => {
+              const step1ItemsUsd = cartItems.reduce(
+                (sum, it) => sum + Number(it.unitPriceSnapshot || 0) * Number(it.quantity || 1),
+                0,
+              );
+              const step1DeliveryUsd = onlyDigitalInCart
+                ? 0
+                : activeVendorFixedFee !== null
+                ? activeVendorFixedFee
+                : Number(selectedDelivery?.feeUsd || 0);
+              const step1BaseUsd = Number((step1ItemsUsd + step1DeliveryUsd).toFixed(2));
+              const step1FeePct = Number(pricing?.paymentTransactionFeePercent ?? 3.5);
+              const step1FeeUsd = Number(((step1BaseUsd * step1FeePct) / 100).toFixed(2));
+              const step1TotalWithFeeUsd = Number((step1BaseUsd + step1FeeUsd).toFixed(2));
+              return (
+                <div className="pt-2 border-t border-encre/10 space-y-1.5 text-xs text-encre/70">
+                  <div className="flex items-center justify-between">
+                    <span>Articles ({cartItems.length}) :</span>
+                    <span className="font-mono font-semibold text-nuit tabular-nums">
+                      {formatPrimaryPrice(step1ItemsUsd)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span>Frais de livraison :</span>
+                    <span className="font-display font-semibold text-nuit tabular-nums">
+                      {initialDeliveryFee === 0 ? 'Gratuit ($0)' : formatPrimaryPrice(step1DeliveryUsd)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span>Frais de transaction paiement ({step1FeePct}%) :</span>
+                    <span className="font-mono font-semibold text-nuit tabular-nums">
+                      +{formatPrimaryPrice(step1FeeUsd)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between pt-1.5 border-t border-encre/10 text-nuit font-display font-bold">
+                    <span>Total estimé à payer (hors espèces) :</span>
+                    <span className="text-sm text-seve tabular-nums">
+                      {formatPrimaryPrice(step1TotalWithFeeUsd)}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-encre/60 leading-snug">
+                    Paiement Mobile Money traité via <strong>MaishaPay</strong> : le message de demande de code PIN affichera le nom <strong>MaishaPay</strong>. Des frais opérateur peuvent aussi s’ajouter.
+                  </p>
+                </div>
+              );
+            })()}
 
             <div className="flex items-center gap-2 text-[11px] text-seve font-medium bg-seve/10 p-2.5 rounded-card border border-seve/25">
               <ShieldCheck className="w-4 h-4 text-seve shrink-0" />
               <span>
-                Paiement Mobile Money / Carte sous Séquestre ZandoGo · Notifications SMS incluses.
+                Paiement sécurisé via MaishaPay (Mobile Money / Carte) sous Séquestre ZandoGo · Notifications SMS incluses.
               </span>
             </div>
           </div>
@@ -1127,12 +1174,25 @@ export function CheckoutPage() {
               </div>
               <div className="flex items-center justify-between pt-2 border-t border-encre/10">
                 <span className="font-display font-bold text-nuit text-sm">
-                  Montant exact débité de votre compte
+                  Total exact envoyé à l’opérateur (écran PIN)
                 </span>
                 <span className="font-display text-xl font-extrabold text-seve tabular-nums">
                   {formatPrimaryPrice(exactDebitedTotal)}
                 </span>
               </div>
+              {method !== 'CASH_ON_DELIVERY' && (
+                <p className="text-[11px] text-encre/60 leading-snug">
+                  {method === 'CARD_STRIPE' ? (
+                    <>
+                      Ce montant inclut déjà les frais de transaction ({txFeePercent}%).
+                    </>
+                  ) : (
+                    <>
+                      Paiement traité via <strong>MaishaPay</strong> : sur l’écran de saisie du code PIN, le nom affiché sera <strong>MaishaPay</strong>. Ce montant inclut déjà les frais ZandoGo ({txFeePercent}%) ; des frais réseau opérateur peuvent aussi s’ajouter.
+                    </>
+                  )}
+                </p>
+              )}
             </div>
           </div>
 
@@ -1362,9 +1422,10 @@ function NewAddressForm({
   const [commune, setCommune] = useState('');
   const [quartier, setQuartier] = useState('');
   const [referencePoint, setReferencePoint] = useState('');
-  const [email, setEmail] = useState(defaultEmail);
+  const [email] = useState(defaultEmail);
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [locating, setLocating] = useState(false);
+  const [gpsStatus, setGpsStatus] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -1372,30 +1433,65 @@ function NewAddressForm({
     onDraftChange?.({ commune, quartier, referencePoint, email, coords });
   }, [commune, quartier, referencePoint, email, coords, onDraftChange]);
 
+  async function reverseGeocodeAndFill(lat: number, lng: number) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    try {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(String(lat))}&lon=${encodeURIComponent(String(lng))}&accept-language=fr`;
+      const res = await fetch(url, { signal: controller.signal });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        address?: Record<string, string | undefined>;
+        display_name?: string;
+      };
+      const addr = data?.address;
+      if (!addr) return;
+      const detectedCommune =
+        addr.city_district || addr.municipality || addr.suburb || addr.town || addr.city || '';
+      const detectedQuartier =
+        addr.neighbourhood || addr.quarter || addr.residential || addr.suburb || addr.road || '';
+      const detectedRef = addr.road || addr.amenity || addr.landmark || '';
+      if (detectedCommune) setCommune((prev) => prev.trim() || detectedCommune);
+      if (detectedQuartier) setQuartier((prev) => prev.trim() || detectedQuartier);
+      if (detectedRef) setReferencePoint((prev) => prev.trim() || detectedRef);
+      if (detectedCommune || detectedQuartier) {
+        setGpsStatus(`Position GPS détectée et champs préremplis (${lat.toFixed(5)}, ${lng.toFixed(5)}) ✓`);
+      }
+    } catch {
+      // Silencieux si hors ligne ou service indisponible : les coordonnées GPS suffisent pour enregistrer.
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   function useCurrentPosition() {
     setLocating(true);
     setError(null);
+    setGpsStatus(null);
     if (!navigator.geolocation) {
-      setCoords({ lat: -1.6741, lng: 29.2285 });
+      setError('La géolocalisation n’est pas supportée sur cet appareil. Indiquez votre commune et quartier.');
       setLocating(false);
       return;
     }
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+      async (pos) => {
+        const nextCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        setCoords(nextCoords);
+        setGpsStatus(`Position GPS enregistrée (${nextCoords.lat.toFixed(5)}, ${nextCoords.lng.toFixed(5)}) ✓`);
+        await reverseGeocodeAndFill(nextCoords.lat, nextCoords.lng);
         setLocating(false);
       },
       () => {
-        setCoords({ lat: -1.6741, lng: 29.2285 });
+        setError('Localisation GPS refusée ou indisponible. Autorisez la position ou renseignez la commune et le quartier.');
         setLocating(false);
       },
-      { timeout: 6000 },
+      { enableHighAccuracy: true, timeout: 8000 },
     );
   }
 
   async function handleSave() {
-    if (!commune.trim() || !quartier.trim()) {
-      setError('Indiquez au moins la commune et le quartier.');
+    if (!coords && (!commune.trim() || !quartier.trim())) {
+      setError('Indiquez la commune et le quartier, ou cliquez sur « Utiliser ma position actuelle ».');
       return;
     }
     const targetCoords = coords || { lat: -1.6741, lng: 29.2285 };
@@ -1403,9 +1499,9 @@ function NewAddressForm({
     setError(null);
     try {
       const { data } = await api.post<Address>('/users/me/addresses', {
-        commune: commune.trim(),
-        quartier: quartier.trim(),
-        referencePoint: referencePoint.trim(),
+        commune: commune.trim() || 'Position GPS',
+        quartier: quartier.trim() || `${targetCoords.lat.toFixed(5)}, ${targetCoords.lng.toFixed(5)}`,
+        referencePoint: referencePoint.trim() || undefined,
         latitude: targetCoords.lat,
         longitude: targetCoords.lng,
         isDefault: true,
@@ -1427,35 +1523,42 @@ function NewAddressForm({
 
   return (
     <div className="rounded-lg border border-encre/15 p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={useCurrentPosition}
+          disabled={locating}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-seve/10 px-3 py-1.5 text-xs font-semibold text-seve hover:bg-seve/15 transition disabled:opacity-60"
+        >
+          <MapPin className="w-3.5 h-3.5" />
+          <span>{locating ? 'Localisation en cours…' : coords ? 'Actualiser ma position GPS' : 'Utiliser ma position actuelle'}</span>
+        </button>
+        {defaultEmail && (
+          <span className="text-[11px] font-mono text-encre/55 truncate">
+            Compte : {defaultEmail}
+          </span>
+        )}
+      </div>
+      {gpsStatus && <p className="text-xs font-medium text-seve">{gpsStatus}</p>}
+
       <input
         value={commune}
         onChange={(e) => setCommune(e.target.value)}
-        placeholder="Commune"
+        placeholder={coords ? 'Commune (optionnelle avec GPS)' : 'Commune'}
         className="w-full rounded-lg border border-encre/20 px-4 py-2"
       />
       <input
         value={quartier}
         onChange={(e) => setQuartier(e.target.value)}
-        placeholder="Quartier"
+        placeholder={coords ? 'Quartier (optionnel avec GPS)' : 'Quartier'}
         className="w-full rounded-lg border border-encre/20 px-4 py-2"
       />
       <input
         value={referencePoint}
         onChange={(e) => setReferencePoint(e.target.value)}
-        placeholder="Repère (ex: après le rond-point X, 2ème rue à droite)"
+        placeholder="Repère (optionnel — ex: après le rond-point X, 2ème rue à droite)"
         className="w-full rounded-lg border border-encre/20 px-4 py-2"
       />
-      <input
-        type="email"
-        value={email}
-        onChange={(e) => setEmail(e.target.value)}
-        placeholder="E-mail lié à cette adresse"
-        className="w-full rounded-lg border border-encre/20 px-4 py-2 text-xs"
-      />
-
-      <button type="button" onClick={useCurrentPosition} className="text-sm text-seve hover:underline">
-        {locating ? 'Localisation…' : coords ? 'Position enregistrée ✓' : 'Utiliser ma position actuelle'}
-      </button>
 
       {error && <p className="text-sm text-wax">{error}</p>}
 

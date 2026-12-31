@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, Scale, Truck, SlidersHorizontal, Radio } from 'lucide-react';
+import { AlertTriangle, Scale, Truck, SlidersHorizontal, Radio, Megaphone } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
 import { api } from '../../lib/api';
 import { useStore } from '../../lib/store-context';
@@ -88,6 +88,13 @@ export function AdminHomePage() {
               className="px-3.5 py-2 rounded-card bg-white/10 hover:bg-white/15 text-xs font-semibold text-brume border border-white/10 transition-colors font-display"
             >
               Taux USD/CDF ({exchangeRate.toLocaleString('fr-FR')})
+            </Link>
+            <Link
+              to="/admin/broadcasts"
+              className="px-3.5 py-2 rounded-card bg-white/10 hover:bg-white/15 text-xs font-semibold text-safran border border-safran/30 transition-colors font-display inline-flex items-center gap-1.5"
+            >
+              <Megaphone className="w-3.5 h-3.5" />
+              <span>Diffuser une annonce</span>
             </Link>
             <Link
               to="/admin/stores"

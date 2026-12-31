@@ -1,4 +1,4 @@
-import { Injectable, Logger, UseGuards } from '@nestjs/common';
+import { Injectable, Logger, Optional, UseGuards } from '@nestjs/common';
 import {
   OnGatewayConnection,
   SubscribeMessage,
@@ -9,6 +9,7 @@ import { Server, Socket } from 'socket.io';
 import { Prisma, RoleName } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { WsJwtGuard } from '../../common/realtime/ws-jwt.guard';
+import { AssistantService } from '../assistant/assistant.service';
 
 export interface PushNotificationParams {
   userId: string;
@@ -17,6 +18,8 @@ export interface PushNotificationParams {
   body: string;
   // JSON sérialisable uniquement : vérifié à la compilation chez chaque appelant
   data?: Prisma.InputJsonObject;
+  skipAiRewrite?: boolean;
+  recipientRole?: 'CLIENT' | 'VENDOR' | 'DELIVERY';
 }
 
 export type BroadcastNotificationParams = Omit<PushNotificationParams, 'userId'>;
@@ -32,6 +35,7 @@ export class NotificationsGateway implements OnGatewayConnection {
   constructor(
     private readonly prisma: PrismaService,
     private readonly wsJwtGuard: WsJwtGuard,
+    @Optional() private readonly assistant?: AssistantService,
   ) {}
 
   async handleConnection(client: Socket) {
@@ -59,25 +63,50 @@ export class NotificationsGateway implements OnGatewayConnection {
     });
   }
 
+  /** Émet immédiatement un événement temps réel vers la room personnelle d'un utilisateur. */
+  emitLiveNotification(userId: string, notification: Record<string, unknown>) {
+    this.server?.to(`user:${userId}`).emit('notification:new', notification);
+  }
+
+  private async resolveNotificationCopy(params: BroadcastNotificationParams): Promise<{
+    title: string;
+    body: string;
+  }> {
+    if (params.skipAiRewrite || params.type === 'admin.broadcast' || !this.assistant) {
+      return { title: params.title, body: params.body };
+    }
+    try {
+      const diversified = await this.assistant.diversifyNotificationText({
+        type: params.type,
+        title: params.title,
+        body: params.body,
+        recipientRole: params.recipientRole,
+      });
+      return { title: diversified.title, body: diversified.body };
+    } catch {
+      return { title: params.title, body: params.body };
+    }
+  }
+
   /**
    * Point d'entrée unique utilisé par TOUS les autres modules (vendors,
    * kyc, disputes, delivery, orders, negotiations, wallets, ads, chat...)
-   * pour notifier un utilisateur. Centralise la double écriture :
-   * persistance en base (historique + rattrapage hors-ligne) + diffusion
-   * temps réel immédiate (déclenche l'alarme sonore & la bannière).
+   * pour notifier un utilisateur. Centralise la diversification IA,
+   * la persistance en base et la diffusion temps réel immédiate.
    */
   async notifyUser(params: PushNotificationParams) {
+    const copy = await this.resolveNotificationCopy(params);
     const notification = await this.prisma.notification.create({
       data: {
         userId: params.userId,
         type: params.type,
-        title: params.title,
-        body: params.body,
+        title: copy.title,
+        body: copy.body,
         data: params.data,
       },
     });
 
-    this.server?.to(`user:${params.userId}`).emit('notification:new', notification);
+    this.emitLiveNotification(params.userId, notification as unknown as Record<string, unknown>);
 
     return notification;
   }
@@ -92,8 +121,18 @@ export class NotificationsGateway implements OnGatewayConnection {
       new Set(userIds.filter((id): id is string => Boolean(id && id !== excludeUserId))),
     );
     if (uniqueIds.length === 0) return;
+
+    // Une seule passe de diversification IA pour tout le lot (évite les rafales d'appels LLM)
+    const copy = await this.resolveNotificationCopy(params);
     const results = await Promise.allSettled(
-      uniqueIds.map((userId) => this.notifyUser({ ...params, userId })),
+      uniqueIds.map((userId) =>
+        this.notifyUser({
+          ...params,
+          ...copy,
+          userId,
+          skipAiRewrite: true,
+        }),
+      ),
     );
     for (const r of results) {
       if (r.status === 'rejected') {

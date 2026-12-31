@@ -9,6 +9,7 @@ import { SmsModule } from './sms.module';
 import { ChatController } from './chat.controller';
 import { ChatGateway } from './chat.gateway';
 import { ChatService } from './chat.service';
+import { NotificationsBroadcastService } from './notifications-broadcast.service';
 import { NotificationsController } from './notifications.controller';
 import { NotificationsGateway } from './notifications.gateway';
 import { PresenceController } from './presence.controller';
@@ -22,12 +23,21 @@ import { TrackingGateway } from './tracking.gateway';
   providers: [
     ChatGateway,
     ChatService,
+    NotificationsBroadcastService,
     NotificationsGateway,
     PresenceGateway,
     PresenceService,
     TrackingGateway,
     WsJwtGuard,
   ],
-  exports: [SmsModule, ChatService, NotificationsGateway, PresenceGateway, PresenceService, TrackingGateway],
+  exports: [
+    SmsModule,
+    ChatService,
+    NotificationsBroadcastService,
+    NotificationsGateway,
+    PresenceGateway,
+    PresenceService,
+    TrackingGateway,
+  ],
 })
 export class RealtimeModule {}

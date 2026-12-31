@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   HttpCode,
   HttpStatus,
   Ip,
@@ -10,7 +11,8 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
-import { Request, Response } from 'express';
+import { CookieOptions, Request, Response } from 'express';
+import { parseAllowedCorsOrigins } from '../../common/security-rules';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
@@ -28,17 +30,57 @@ function parseDurationMs(value: string | undefined, fallback: string): number {
   return Number(match[1]) * units[match[2]];
 }
 
-const CLEAR_REFRESH_COOKIE_OPTIONS = {
-  httpOnly: true,
-  secure: process.env.NODE_ENV === 'production',
-  sameSite: 'strict' as const,
-  path: '/api/auth',
-};
+function getRefreshCookieOptions(includeMaxAge: boolean): CookieOptions & { partitioned?: boolean } {
+  const isProd = process.env.NODE_ENV === 'production';
+  // SameSite=None + Secure + Partitioned (CHIPS) est indispensable en production
+  // lorsque le frontend (Vercel) et l'API (Render) sont sur des domaines distincts :
+  // avec SameSite=Strict, le navigateur supprimait le cookie refresh_token au moindre
+  // rechargement ou retour sur l'application.
+  const base: CookieOptions & { partitioned?: boolean } = {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: isProd ? 'none' : 'lax',
+    ...(isProd ? { partitioned: true } : {}),
+    path: '/api/auth',
+  };
+  if (includeMaxAge) {
+    base.maxAge = parseDurationMs(process.env.JWT_REFRESH_EXPIRES_IN, '365d');
+  }
+  return base;
+}
 
-const REFRESH_COOKIE_OPTIONS = {
-  ...CLEAR_REFRESH_COOKIE_OPTIONS,
-  maxAge: parseDurationMs(process.env.JWT_REFRESH_EXPIRES_IN, '365d'),
-};
+const CLEAR_REFRESH_COOKIE_OPTIONS: CookieOptions & { partitioned?: boolean } =
+  getRefreshCookieOptions(false);
+
+const REFRESH_COOKIE_OPTIONS: CookieOptions & { partitioned?: boolean } =
+  getRefreshCookieOptions(true);
+
+function assertTrustedCookieRequest(req: Request): void {
+  const isProd = process.env.NODE_ENV === 'production';
+  const rawOrigin = req.headers.origin;
+  const origin = typeof rawOrigin === 'string' ? rawOrigin.trim().replace(/\/+$/, '') : '';
+  if (origin) {
+    const allowed = parseAllowedCorsOrigins(process.env.APP_URL, isProd);
+    if (allowed.includes(origin)) return;
+    const rawHost = req.headers.host;
+    const host = (Array.isArray(rawHost) ? rawHost[0] : rawHost ?? '').trim();
+    try {
+      if (host && new URL(origin).host === host) return;
+    } catch {
+      // Origine malformée : rejetée ci-dessous
+    }
+    throw new ForbiddenException('Origine non autorisée pour cette session.');
+  }
+
+  const requestedWith = req.headers['x-requested-with'];
+  if (typeof requestedWith === 'string' && requestedWith.trim().length > 0) {
+    return;
+  }
+
+  if (req.headers['sec-fetch-site'] === 'cross-site') {
+    throw new ForbiddenException('Origine non autorisée pour cette session.');
+  }
+}
 
 /**
  * Limitation de débit par adresse IP (ThrottlerGuard doit être déclaré ici : le décorateur
@@ -102,6 +144,7 @@ export class AuthController {
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
   async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    assertTrustedCookieRequest(req);
     const userId = (req.user as { id: string }).id;
     const { accessToken, refreshToken } = await this.authService.refresh(userId);
     res.cookie('refresh_token', refreshToken, REFRESH_COOKIE_OPTIONS);
@@ -110,7 +153,8 @@ export class AuthController {
 
   @Post('logout')
   @HttpCode(HttpStatus.OK)
-  async logout(@Res({ passthrough: true }) res: Response) {
+  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    assertTrustedCookieRequest(req);
     res.clearCookie('refresh_token', CLEAR_REFRESH_COOKIE_OPTIONS);
     return { success: true };
   }

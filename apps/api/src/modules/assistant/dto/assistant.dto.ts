@@ -209,4 +209,35 @@ export class TranslateChatMessageDto {
   preferredModel?: string;
 }
 
+export class GenerateBroadcastDraftDto {
+  @IsIn(['ALL_VENDORS', 'ALL_CUSTOMERS', 'ALL_DELIVERY', 'ALL_USERS'])
+  audience!: 'ALL_VENDORS' | 'ALL_CUSTOMERS' | 'ALL_DELIVERY' | 'ALL_USERS';
 
+  @IsString()
+  @MinLength(3)
+  @MaxLength(400)
+  topic!: string;
+
+  @IsOptional()
+  @IsIn(['WARM', 'FORMAL', 'CONCISE', 'MOTIVATING', 'PROMOTIONAL'])
+  tone?: 'WARM' | 'FORMAL' | 'CONCISE' | 'MOTIVATING' | 'PROMOTIONAL';
+
+  @IsOptional()
+  @IsIn(['inapp', 'sms', 'both'])
+  channel?: 'inapp' | 'sms' | 'both';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  @Matches(/^[\p{L}\p{M}\s().-]+$/u)
+  language?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  variantsCount?: number;
+
+  @IsOptional()
+  @IsString()
+  preferredModel?: string;
+}

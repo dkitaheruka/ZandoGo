@@ -177,7 +177,7 @@ export function OrdersListPage() {
         const ussdNote = data.ussdCode ? ` Code USSD : ${data.ussdCode}.` : '';
         setActionMessage(
           data.message ||
-            `Demande envoyée via ${operatorLabel}, en attente de confirmation sur le téléphone.${ussdNote} La commande reste impayée jusque-là.`,
+            `Demande envoyée via ${operatorLabel} (MaishaPay). Validez le paiement au nom de MaishaPay avec votre code PIN sur le téléphone.${ussdNote} La commande reste impayée jusque-là.`,
         );
       } else {
         setActionMessage(data.message || 'Le fournisseur n’a pas confirmé le paiement.');
@@ -720,51 +720,58 @@ export function OrdersListPage() {
                       const feeAmt = Number(((baseAmt * pct) / 100).toFixed(2));
                       const exactAmt = Number((baseAmt + feeAmt).toFixed(2));
                       return (
-                        <div className="p-3 rounded-card bg-white border border-encre/15 text-xs space-y-1">
-                          <div className="flex justify-between text-encre/70">
-                            <span>Sous-total commande</span>
-                            <span className="font-mono">{formatPrimaryPrice(baseAmt)}</span>
+                        <>
+                          <div className="p-3 rounded-card bg-white border border-encre/15 text-xs space-y-1">
+                            <div className="flex justify-between text-encre/70">
+                              <span>Sous-total commande</span>
+                              <span className="font-mono">{formatPrimaryPrice(baseAmt)}</span>
+                            </div>
+                            <div className="flex justify-between text-encre/70">
+                              <span>Frais de transaction paiement ({pct}%)</span>
+                              <span className="font-mono">+{formatPrimaryPrice(feeAmt)}</span>
+                            </div>
+                            <div className="flex justify-between font-display font-bold text-nuit pt-1 border-t border-encre/10">
+                              <span>Total exact envoyé à l’opérateur (écran PIN)</span>
+                              <span className="text-seve">{formatPrimaryPrice(exactAmt)}</span>
+                            </div>
+                            {selectedMethod !== 'CASH_ON_DELIVERY' && (
+                              <p className="text-[11px] text-encre/60 leading-snug pt-0.5">
+                                Paiement traité via <strong>MaishaPay</strong> : sur l’écran de saisie du code PIN, le nom affiché sera <strong>MaishaPay</strong>. Des frais réseau opérateur peuvent aussi s’ajouter.
+                              </p>
+                            )}
                           </div>
-                          <div className="flex justify-between text-encre/70">
-                            <span>Frais de transaction paiement ({pct}%)</span>
-                            <span className="font-mono">+{formatPrimaryPrice(feeAmt)}</span>
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <input
+                              type="tel"
+                              value={payPhone}
+                              onChange={(e) => {
+                                const next = e.target.value;
+                                setPayPhone(next);
+                                const detected = detectOperatorFromPhone(next);
+                                if (detected && selectedMethod !== 'CARD_STRIPE' && selectedMethod !== 'CASH_ON_DELIVERY') {
+                                  setSelectedMethod(detected);
+                                }
+                              }}
+                              placeholder="+243 820 001 122"
+                              className="flex-1 min-w-[180px] rounded-card border border-encre/20 bg-white px-3 py-2 text-xs font-mono text-nuit outline-none focus:border-seve"
+                            />
+                            <button
+                              type="button"
+                              disabled={payingOrderId === order.id}
+                              onClick={() => handlePayOrder(order.id)}
+                              className="inline-flex items-center gap-2 px-5 py-2 rounded-card bg-seve hover:bg-seve/90 text-brume font-display font-bold text-xs transition shadow-xs disabled:opacity-50"
+                            >
+                              <CreditCard className="w-4 h-4" />
+                              <span>
+                                {payingOrderId === order.id
+                                  ? 'Validation…'
+                                  : `Payer ${formatPrimaryPrice(exactAmt)} (${OPERATOR_META[selectedMethod]?.shortLabel || 'Mobile Money'})`}
+                              </span>
+                            </button>
                           </div>
-                          <div className="flex justify-between font-display font-bold text-nuit pt-1 border-t border-encre/10">
-                            <span>Total exact débité de votre compte</span>
-                            <span className="text-seve">{formatPrimaryPrice(exactAmt)}</span>
-                          </div>
-                        </div>
+                        </>
                       );
                     })()}
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <input
-                        type="tel"
-                        value={payPhone}
-                        onChange={(e) => {
-                          const next = e.target.value;
-                          setPayPhone(next);
-                          const detected = detectOperatorFromPhone(next);
-                          if (detected && selectedMethod !== 'CARD_STRIPE' && selectedMethod !== 'CASH_ON_DELIVERY') {
-                            setSelectedMethod(detected);
-                          }
-                        }}
-                        placeholder="+243 820 001 122"
-                        className="flex-1 min-w-[180px] rounded-card border border-encre/20 bg-white px-3 py-2 text-xs font-mono text-nuit outline-none focus:border-seve"
-                      />
-                      <button
-                        type="button"
-                        disabled={payingOrderId === order.id}
-                        onClick={() => handlePayOrder(order.id)}
-                        className="inline-flex items-center gap-2 px-5 py-2 rounded-card bg-seve hover:bg-seve/90 text-brume font-display font-bold text-xs transition shadow-xs disabled:opacity-50"
-                      >
-                        <CreditCard className="w-4 h-4" />
-                        <span>
-                          {payingOrderId === order.id
-                            ? 'Validation…'
-                            : `Payer (${OPERATOR_META[selectedMethod]?.shortLabel || 'Mobile Money'})`}
-                        </span>
-                      </button>
-                    </div>
                   </div>
                 )}
 

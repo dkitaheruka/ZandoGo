@@ -9,8 +9,13 @@ export const api = axios.create({
   headers: { 'Content-Type': 'application/json' },
 });
 
+export interface RefreshAccessTokenResult {
+  token: string | null;
+  unauthorized: boolean;
+}
+
 let accessToken: string | null = null;
-let refreshRequest: Promise<string | null> | null = null;
+let refreshRequest: Promise<RefreshAccessTokenResult> | null = null;
 const tokenListeners = new Set<(token: string | null) => void>();
 
 export function getAccessToken() {
@@ -27,6 +32,35 @@ export function onAccessTokenChanged(listener: (token: string | null) => void) {
   return () => {
     tokenListeners.delete(listener);
   };
+}
+
+export function refreshAccessToken(): Promise<RefreshAccessTokenResult> {
+  refreshRequest ??= axios
+    .post<{ accessToken: string }>(
+      `${baseURL}/auth/refresh`,
+      {},
+      {
+        withCredentials: true,
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      },
+    )
+    .then(({ data }) => {
+      setAccessToken(data.accessToken);
+      return { token: data.accessToken, unauthorized: false };
+    })
+    .catch((refreshError: AxiosError) => {
+      const status = refreshError?.response?.status;
+      const unauthorized = status === 401 || status === 403;
+      if (unauthorized) {
+        setAccessToken(null);
+      }
+      return { token: null, unauthorized };
+    })
+    .finally(() => {
+      refreshRequest = null;
+    });
+
+  return refreshRequest;
 }
 
 api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
@@ -50,28 +84,7 @@ api.interceptors.response.use(
     if (!shouldRefresh || !config) throw error;
 
     config._retried = true;
-    refreshRequest ??= axios
-      .post<{ accessToken: string }>(
-        `${baseURL}/auth/refresh`,
-        {},
-        { withCredentials: true },
-      )
-      .then(({ data }) => {
-        setAccessToken(data.accessToken);
-        return data.accessToken;
-      })
-      .catch((refreshError: AxiosError) => {
-        const status = refreshError?.response?.status;
-        if (status === 401 || status === 403) {
-          setAccessToken(null);
-        }
-        return null;
-      })
-      .finally(() => {
-        refreshRequest = null;
-      });
-
-    const token = await refreshRequest;
+    const { token } = await refreshAccessToken();
     if (!token) throw error;
     config.headers.set('Authorization', `Bearer ${token}`);
     return api(config);

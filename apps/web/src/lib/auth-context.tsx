@@ -1,5 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { api, getAccessToken, onAccessTokenChanged, setAccessToken } from './api';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { api, getAccessToken, onAccessTokenChanged, refreshAccessToken, setAccessToken } from './api';
 import type { User } from './types';
 
 interface RegisterResult {
@@ -45,11 +45,13 @@ async function loadCurrentUser() {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const lastRefreshAtRef = useRef<number>(0);
 
   const establishSession = useCallback(async (token: string) => {
     setAccessToken(token);
     try {
       const currentUser = await loadCurrentUser();
+      lastRefreshAtRef.current = Date.now();
       setUser(currentUser);
     } catch (error) {
       setAccessToken(null);
@@ -57,42 +59,69 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const refreshSession = useCallback(async () => {
+  const refreshSession = useCallback(async (): Promise<{ ok: boolean; unauthorized: boolean }> => {
+    const result = await refreshAccessToken();
+    if (!result.token) {
+      if (result.unauthorized) {
+        setUser(null);
+      }
+      return { ok: false, unauthorized: result.unauthorized };
+    }
     try {
-      const { data } = await api.post<{ accessToken: string }>('/auth/refresh');
-      await establishSession(data.accessToken);
-      return true;
+      const currentUser = await loadCurrentUser();
+      lastRefreshAtRef.current = Date.now();
+      setUser(currentUser);
+      return { ok: true, unauthorized: false };
     } catch (err: any) {
       const status = err?.response?.status;
       if (status === 401 || status === 403) {
         setAccessToken(null);
         setUser(null);
+        return { ok: false, unauthorized: true };
       }
-      return false;
+      return { ok: false, unauthorized: false };
     }
-  }, [establishSession]);
+  }, []);
 
   useEffect(() => {
     let active = true;
-    refreshSession().finally(() => {
+    let retryTimer: number | undefined;
+
+    (async () => {
+      const firstAttempt = await refreshSession();
+      if (!active) return;
+      if (!firstAttempt.ok && !firstAttempt.unauthorized) {
+        // Nouvelle tentative automatique en cas de démarrage à froid API ou coupure réseau mobile brève
+        await new Promise<void>((resolve) => {
+          retryTimer = window.setTimeout(resolve, 1500);
+        });
+        if (!active) return;
+        await refreshSession();
+      }
       if (active) setLoading(false);
-    });
+    })();
+
     return () => {
       active = false;
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer);
     };
   }, [refreshSession]);
 
   // Maintien silencieux de la session tant que l'utilisateur ne se déconnecte pas
   useEffect(() => {
     if (!user) return;
+    const REFRESH_INTERVAL_MS = 10 * 60 * 1000;
+    const MIN_RESUME_GAP_MS = 5 * 60 * 1000;
+
     const interval = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         void refreshSession();
       }
-    }, 12 * 60 * 1000);
+    }, REFRESH_INTERVAL_MS);
 
     const handleResume = () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState !== 'visible') return;
+      if (!getAccessToken() || Date.now() - lastRefreshAtRef.current >= MIN_RESUME_GAP_MS) {
         void refreshSession();
       }
     };
@@ -101,10 +130,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
 
     document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('focus', handleResume);
     window.addEventListener('online', handleOnline);
     return () => {
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('focus', handleResume);
       window.removeEventListener('online', handleOnline);
     };
   }, [user, refreshSession]);
@@ -161,8 +192,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     try {
-      await api.post('/auth/logout');
+      await api.post('/auth/logout', {}, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
     } finally {
+      lastRefreshAtRef.current = 0;
       setAccessToken(null);
       setUser(null);
     }

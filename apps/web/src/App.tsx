@@ -40,6 +40,7 @@ import { VendorAdsPage } from './pages/vendor/VendorAdsPage';
 import { AdminPayoutsPage } from './pages/admin/AdminPayoutsPage';
 import { AdminSmsPage } from './pages/admin/AdminSmsPage';
 import { AdminPresencePage } from './pages/admin/AdminPresencePage';
+import { AdminBroadcastPage } from './pages/admin/AdminBroadcastPage';
 import { SupportContactSettingsPage } from './pages/admin/SupportContactSettingsPage';
 import { StoresPage } from './pages/StoresPage';
 
@@ -241,6 +242,14 @@ export default function App() {
           element={
             <RequireAuth requireRole={['ADMIN', 'SUPER_ADMIN']}>
               <AdminPresencePage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/admin/broadcasts"
+          element={
+            <RequireAuth requireRole={['ADMIN', 'SUPER_ADMIN']}>
+              <AdminBroadcastPage />
             </RequireAuth>
           }
         />

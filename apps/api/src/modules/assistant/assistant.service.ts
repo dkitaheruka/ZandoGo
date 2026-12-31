@@ -24,6 +24,7 @@ import { AfricasTalkingSmsService } from '../realtime/africastalking-sms.service
 import type { SmsNotificationKey } from '../realtime/sms-notification-settings';
 import {
   AssistantChatDto,
+  GenerateBroadcastDraftDto,
   GenerateProductDescriptionDto,
   SmartSearchDto,
   SuggestReplyDto,
@@ -76,11 +77,47 @@ export interface AssistantEngineStatus {
 }
 
 const CLOUD_MODEL = 'gemini-4-hydrogen';
+const INTERACTIONS_MODEL = 'gemini-helium';
+
+const DIVERSITY_ANGLES = [
+  'Chaleureux et accueillant (commence par un mot positif simple et humain)',
+  'Direct et dynamique (va droit à l’essentiel avec une touche d’énergie)',
+  'Axé confiance et sérénité (rassure sur le suivi ou la sécurité de l’opération)',
+  'Axé proximité locale RDC (naturel, respectueux et proche du quotidien à Goma/RDC)',
+  'Axé rapidité et fluidité (met en avant la réactivité de la plateforme)',
+  'Encourageant et motivant (valorise l’activité du client, vendeur ou livreur)',
+  'Clair et structuré (phrase limpide, très facile à lire en un coup d’œil)',
+  'Convivial et varié (tournure fraîche et originale, sans formule toute faite)',
+];
+
+const BROADCAST_TONE_INSTRUCTIONS: Record<string, string> = {
+  WARM: 'Ton chaleureux, bienveillant et proche des utilisateurs en RDC.',
+  FORMAL: 'Ton professionnel, institutionnel et rassurant.',
+  CONCISE: 'Ton ultra-concis, direct et immédiat.',
+  MOTIVATING: 'Ton motivant, positif et encourageant pour stimuler les ventes et l’engagement.',
+  PROMOTIONAL: 'Ton commercial attractif et dynamique, sans exagération ni fausses promesses.',
+};
+
+const NOTIFICATION_LEAD_IN_VARIATIONS: Record<string, string[]> = {
+  'order.': ['Bonne nouvelle : ', 'Mise à jour commande : ', 'Suivi ZandoGo : ', 'Info importante : '],
+  'payment.': ['Point paiement : ', 'Mise à jour transaction : ', 'Confirmation ZandoGo : ', ''],
+  'delivery.': ['Point livraison : ', 'Suivi course : ', 'Nouveau sur la livraison : ', ''],
+  'negotiation.': ['Négociation en cours : ', 'Nouvelle offre : ', 'Point tarifaire : ', ''],
+  'dispute.': ['Suivi litige : ', 'Arbitrage ZandoGo : ', 'Information dossier : ', ''],
+  'payout.': ['Suivi portefeuille : ', 'Point retrait : ', 'Mise à jour solde : ', ''],
+  'vendor_store.': ['Info boutique : ', 'Espace vendeur : ', 'Nouvelle boutique : ', ''],
+  'kyc.': ['Vérification compte : ', 'Dossier KYC : ', 'Suivi validation : ', ''],
+  'ad.': ['Campagne pub : ', 'Visibilité boutique : ', 'Espace publicité : ', ''],
+  'chat.': ['Nouveau message : ', 'Discussion active : ', 'Message reçu : ', ''],
+};
 
 @Injectable()
 export class AssistantService {
   private readonly logger = new Logger(AssistantService.name);
   private readonly aiClient: GoogleGenAI | null;
+  private readonly recentPhrasingsByScenario = new Map<string, string[]>();
+  private readonly alreadyComposedTexts: string[] = [];
+  private angleCursor = 0;
 
   constructor(
     private readonly config: ConfigService,
@@ -1025,11 +1062,64 @@ export class AssistantService {
     };
   }
 
+  private nextDiversityAngle(): string {
+    const angle = DIVERSITY_ANGLES[this.angleCursor % DIVERSITY_ANGLES.length];
+    this.angleCursor = (this.angleCursor + 1) % DIVERSITY_ANGLES.length;
+    return angle;
+  }
+
+  private getRecentPhrasings(key: string): string[] {
+    return this.recentPhrasingsByScenario.get(key) ?? [];
+  }
+
+  private rememberPhrasing(key: string, text: string, markComposed = false): void {
+    const normalized = text.trim();
+    if (!normalized) return;
+    const list = this.recentPhrasingsByScenario.get(key) ?? [];
+    const next = [normalized, ...list.filter((item) => item !== normalized)].slice(0, 8);
+    this.recentPhrasingsByScenario.set(key, next);
+
+    if (markComposed) {
+      this.alreadyComposedTexts.unshift(normalized);
+      if (this.alreadyComposedTexts.length > 80) {
+        this.alreadyComposedTexts.length = 80;
+      }
+    }
+  }
+
+  wasRecentlyComposed(text: string): boolean {
+    const normalized = text.trim();
+    return Boolean(normalized && this.alreadyComposedTexts.includes(normalized));
+  }
+
+  private rotateFallbackText(scenario: string, baseText: string): string {
+    const matchedPrefix = Object.keys(NOTIFICATION_LEAD_IN_VARIATIONS).find((p) =>
+      scenario.toLowerCase().startsWith(p),
+    );
+    if (!matchedPrefix) return baseText;
+    const pool = NOTIFICATION_LEAD_IN_VARIATIONS[matchedPrefix];
+    const recent = this.getRecentPhrasings(`${scenario}:fallback`);
+    const candidates = pool
+      .map((lead) => {
+        if (!lead) return baseText;
+        if (baseText.toLowerCase().startsWith(lead.trim().toLowerCase())) return baseText;
+        const firstLower =
+          baseText.length > 1 && /^[A-ZÀ-Ÿ][a-zà-ÿ]/.test(baseText)
+            ? baseText[0].toLowerCase() + baseText.slice(1)
+            : baseText;
+        return `${lead}${firstLower}`;
+      })
+      .filter((item) => item.length <= 260);
+    const fresh = candidates.find((c) => !recent.includes(c)) ?? candidates[this.angleCursor % candidates.length] ?? baseText;
+    this.angleCursor = (this.angleCursor + 1) % DIVERSITY_ANGLES.length;
+    this.rememberPhrasing(`${scenario}:fallback`, fresh, false);
+    return fresh;
+  }
+
   /**
    * Rédige un message automatique personnalisé (notification in-app ou SMS court)
-   * avec le ton configuré par le Super Admin, limité aux scénarios ciblés, tout en
-   * verrouillant les données critiques (montants, références, liens) et avec
-   * repli déterministe instantané si l'IA est en pause, lente ou indisponible.
+   * avec rotation d'angle rédactionnel + mémoire anti-répétition pour promouvoir la
+   * diversité, tout en verrouillant les données critiques (montants, références, liens).
    */
   async composeContextualMessage(params: ComposeContextualMessageParams): Promise<{
     text: string;
@@ -1042,6 +1132,7 @@ export class AssistantService {
     const requiredTokens = (params.requiredTokens || [])
       .map((t) => String(t || '').trim())
       .filter(Boolean);
+    const historyKey = `${params.scenario}:${params.channel}`;
 
     const recordLog = (out: {
       text: string;
@@ -1049,6 +1140,7 @@ export class AssistantService {
       engine: ActiveAiEngine;
       model: string | null;
     }) => {
+      this.rememberPhrasing(historyKey, out.text, true);
       const latencyMs = Math.max(1, Date.now() - startedAt);
       void this.prisma.aiMessageLog
         .create({
@@ -1094,9 +1186,14 @@ export class AssistantService {
         .map(([k, v]) => `- ${k} : ${v}`)
         .join('\n');
 
+      const angle = this.nextDiversityAngle();
+      const recentPhrasings = this.getRecentPhrasings(historyKey).slice(0, 4);
+
       const systemInstruction = [
-        'Tu rédiges des messages automatiques pour ZandoGo (Goma & RDC).',
+        'Tu rédiges des messages automatiques variés et naturels pour ZandoGo (Goma & RDC).',
         buildToneInstruction(aiSettings.autoMessagesTone),
+        `Angle de formulation obligatoire pour ce message : ${angle}.`,
+        'Varie les formulations et évite de réutiliser exactement les mêmes phrases d’accroche à chaque envoi.',
         params.channel === 'sms'
           ? `Format SMS STRICT : MAXIMUM ${maxChars} caractères, une seule phrase directe, sans emojis ni sauts de ligne.`
           : `Format notification : MAXIMUM ${maxChars} caractères, 1 à 2 phrases claires et bienveillantes.`,
@@ -1111,7 +1208,10 @@ export class AssistantService {
         requiredTokens.length > 0
           ? `Valeurs OBLIGATOIRES à conserver à l'identique dans le texte : ${requiredTokens.join(' | ')}`
           : '',
-        `Exemple de référence : ${params.fallbackText}`,
+        recentPhrasings.length > 0
+          ? `Tournures récentes à NE PAS répéter (propose une formulation différente) :\n${recentPhrasings.map((t) => `- ${t}`).join('\n')}`
+          : '',
+        `Sens de référence (ne recopie pas mot pour mot, reformule avec fraîcheur) : ${params.fallbackText}`,
         `Retourne uniquement le message final prêt à envoyer, sans guillemets.`,
       ]
         .filter(Boolean)
@@ -1136,10 +1236,283 @@ export class AssistantService {
         return recordLog({ text: cleaned, personalized: true, engine: res.engine, model: res.model });
       }
     } catch {
-      // Fall back cleanly to deterministic warm template
+      // Fall back cleanly to deterministic template
     }
 
     return recordLog({ text: params.fallbackText, personalized: false, engine: 'none', model: null });
+  }
+
+  /**
+   * Diversifie automatiquement les notifications temps réel transitant par NotificationsGateway
+   * (commandes, livraisons, négociations, boutiques, KYC, publicités, litiges...) afin d'éviter
+   * des textes identiques à répétition, sans jamais modifier les montants, références ou liens.
+   */
+  async diversifyNotificationText(params: {
+    type: string;
+    title: string;
+    body: string;
+    recipientRole?: 'CLIENT' | 'VENDOR' | 'DELIVERY';
+  }): Promise<{
+    title: string;
+    body: string;
+    personalized: boolean;
+    engine: ActiveAiEngine;
+    model: string | null;
+  }> {
+    const rawBody = (params.body || '').trim();
+    const rawTitle = (params.title || '').trim();
+    if (!rawBody || rawBody.length < 18 || params.type === 'admin.broadcast' || this.wasRecentlyComposed(rawBody)) {
+      return { title: rawTitle, body: rawBody, personalized: false, engine: 'none', model: null };
+    }
+
+    const startedAt = Date.now();
+    const historyKey = `notif:${params.type}`;
+    const protectedTokens = extractProtectedTokens(rawBody);
+
+    const record = (out: {
+      title: string;
+      body: string;
+      personalized: boolean;
+      engine: ActiveAiEngine;
+      model: string | null;
+    }) => {
+      this.rememberPhrasing(historyKey, out.body, false);
+      const latencyMs = Math.max(1, Date.now() - startedAt);
+      void this.prisma.aiMessageLog
+        .create({
+          data: {
+            scenario: params.type.toUpperCase().replace(/[^A-Z0-9_]/g, '_').slice(0, 60),
+            channel: 'inapp',
+            recipientRole: params.recipientRole ?? 'CLIENT',
+            recipientName: null,
+            personalized: out.personalized,
+            engine: out.engine,
+            model: out.model,
+            finalText: out.body,
+            latencyMs,
+          },
+        })
+        .catch(() => {});
+      return out;
+    };
+
+    try {
+      const aiSettings = await this.getAiSettings().catch(() => ({
+        autoMessagesEnabled: true,
+        autoMessagesTone: 'WARM' as AiMessageTone,
+      }));
+      if (!aiSettings.autoMessagesEnabled) {
+        return { title: rawTitle, body: rawBody, personalized: false, engine: 'none', model: null };
+      }
+
+      const status = await this.getStatus();
+      if (!status.available || !status.activeModel) {
+        return record({
+          title: rawTitle,
+          body: this.rotateFallbackText(params.type, rawBody),
+          personalized: false,
+          engine: 'none',
+          model: null,
+        });
+      }
+
+      const angle = this.nextDiversityAngle();
+      const recent = this.getRecentPhrasings(historyKey).slice(0, 4);
+      const systemInstruction = [
+        'Tu reformules des notifications ZandoGo (RDC) pour offrir de la diversité rédactionnelle et éviter les répétitions.',
+        buildToneInstruction(aiSettings.autoMessagesTone),
+        `Angle choisi : ${angle}.`,
+        'Maximum 260 caractères, 1 à 2 phrases naturelles en français.',
+        'RÈGLE STRICTE : Conserve EXACTEMENT tous les chiffres, montants, codes, numéros de commande, noms propres et URLs.',
+        'Retourne uniquement le corps du message reformulé, sans guillemets.',
+      ].join(' ');
+
+      const prompt = [
+        `Type d'événement : ${params.type}`,
+        `Titre : ${rawTitle}`,
+        `Message source : ${rawBody}`,
+        protectedTokens.length > 0 ? `Éléments OBLIGATOIRES inchangés : ${protectedTokens.join(' | ')}` : '',
+        recent.length > 0 ? `Formulations récentes à éviter :\n${recent.map((r) => `- ${r}`).join('\n')}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 2200));
+      const aiPromise = this.executeHybridText(systemInstruction, [{ role: 'user', content: prompt }]).catch(
+        () => null,
+      );
+      const res = await Promise.race([aiPromise, timeoutPromise]);
+      if (res) {
+        const cleaned = res.reply
+          .replace(/^["«\s]+|["»\s]+$/g, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (cleaned && isValidContextualMessage(cleaned, 'inapp', protectedTokens)) {
+          return record({
+            title: rawTitle,
+            body: cleaned,
+            personalized: true,
+            engine: res.engine,
+            model: res.model,
+          });
+        }
+      }
+    } catch {
+      // Fallback below keeps notifications instant and diverse
+    }
+
+    return record({
+      title: rawTitle,
+      body: this.rotateFallbackText(params.type, rawBody),
+      personalized: false,
+      engine: 'none',
+      model: null,
+    });
+  }
+
+  /**
+   * Génère 1 à 4 variantes distinctes d'annonces pour la diffusion administrateur
+   * (tous les vendeurs, tous les clients, tous les livreurs ou toute la plateforme).
+   * Utilise l'Interactions API (gemini-helium) quand Gemini est actif, avec repli Ollama local.
+   */
+  async composeBroadcastDrafts(dto: GenerateBroadcastDraftDto): Promise<{
+    variants: Array<{ title: string; body: string; angle: string }>;
+    engine: ActiveAiEngine;
+    model: string;
+  }> {
+    const count = Math.min(Math.max(Math.round(dto.variantsCount || 3), 1), 4);
+    const audienceLabel =
+      dto.audience === 'ALL_VENDORS'
+        ? 'tous les vendeurs, boutiques et agences partenaires'
+        : dto.audience === 'ALL_CUSTOMERS'
+        ? 'tous les clients de l’application'
+        : dto.audience === 'ALL_DELIVERY'
+        ? 'tous les livreurs et coursiers partenaires'
+        : 'tous les utilisateurs (clients, vendeurs et livreurs)';
+    const toneDirective =
+      BROADCAST_TONE_INSTRUCTIONS[dto.tone || 'WARM'] || BROADCAST_TONE_INSTRUCTIONS.WARM;
+    const channelHint =
+      dto.channel === 'sms' || dto.channel === 'both'
+        ? 'Le texte du corps doit rester court et percutant (maximum 150 caractères, compatible SMS sans saut de ligne).'
+        : 'Le titre fait maximum 65 caractères et le corps entre 1 et 3 phrases claires (maximum 280 caractères).';
+    const languageDirective = buildLanguageInstruction(dto.language);
+
+    const status = await this.getStatus(dto.preferredModel);
+    if (!status.available || !status.activeModel) {
+      throw new ServiceUnavailableException(
+        "L'assistant IA est momentanément indisponible. Vérifiez la configuration IA (Gemini ou Ollama).",
+      );
+    }
+
+    const systemInstruction = [
+      'Tu es le rédacteur en chef des communications de la plateforme ZandoGo (Goma & RDC).',
+      languageDirective,
+      toneDirective,
+      channelHint,
+      `Tu dois créer exactement ${count} variantes VRAIMENT DIFFÉRENTES (accroches, structure, angle et vocabulaire variés) pour éviter les messages répétitifs.`,
+      'N’invente jamais de fausses promotions, dates ou montants non mentionnés dans le sujet. Garde un ton respectueux, crédible et adapté à la RDC.',
+    ].join(' ');
+
+    const userPrompt = [
+      `Audience cible : ${audienceLabel}`,
+      `Sujet / idée de l'administrateur : ${dto.topic.trim()}`,
+      `Génère exactement ${count} propositions variées avec un champ "angle" (ex. "Direct & utile", "Chaleureux & humain", "Motivant & concret"), un "title" et un "body".`,
+    ].join('\n');
+
+    if (status.activeEngine === 'gemini' && this.aiClient) {
+      try {
+        const interaction = await this.aiClient.interactions.create({
+          model: INTERACTIONS_MODEL,
+          system_instruction: systemInstruction,
+          input: userPrompt,
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                variants: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      angle: { type: 'string' },
+                      title: { type: 'string' },
+                      body: { type: 'string' },
+                    },
+                    required: ['angle', 'title', 'body'],
+                  },
+                },
+              },
+              required: ['variants'],
+            },
+          },
+        });
+        const rawText = (interaction.output_text || '').trim();
+        const parsed = JSON.parse(rawText || '{}') as {
+          variants?: Array<{ angle?: string; title?: string; body?: string }>;
+        };
+        const variants = (parsed.variants || [])
+          .map((v, idx) => ({
+            angle: String(v.angle || `Variante ${idx + 1}`).trim().slice(0, 60),
+            title: String(v.title || '').trim().slice(0, 120),
+            body: String(v.body || '').trim().slice(0, 600),
+          }))
+          .filter((v) => v.title && v.body)
+          .slice(0, count);
+
+        if (!variants.length) {
+          throw new BadGatewayException("L'IA n'a pas renvoyé de variantes exploitables.");
+        }
+        return { variants, engine: 'gemini', model: INTERACTIONS_MODEL };
+      } catch (err: any) {
+        if (err instanceof BadGatewayException) throw err;
+        this.logger.warn(`Interactions API broadcast-draft échouée: ${err?.message || err}`);
+        if (err?.status === 403 || err?.status === 400) {
+          throw new ServiceUnavailableException(
+            'La clé du service IA en ligne est invalide ou non autorisée. Vérifiez Settings > Secrets.',
+          );
+        }
+        if (err?.status === 429) {
+          throw new ServiceUnavailableException(
+            'Quota du modèle IA en ligne momentanément atteint. Réessayez dans un instant.',
+          );
+        }
+        throw new BadGatewayException("Impossible de générer les variantes IA pour le moment.");
+      }
+    }
+
+    const localSys = `${systemInstruction} Réponds STRICTEMENT en JSON valide sans texte autour avec la structure {"variants":[{"angle":"...","title":"...","body":"..."}]}.`;
+    const localOut = await this.executeHybridText(
+      localSys,
+      [{ role: 'user', content: userPrompt }],
+      dto.preferredModel,
+    );
+    const jsonMatch = localOut.reply.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      throw new BadGatewayException("Le modèle local n'a pas renvoyé un JSON valide pour les variantes.");
+    }
+    try {
+      const parsed = JSON.parse(jsonMatch[0]) as {
+        variants?: Array<{ angle?: string; title?: string; body?: string }>;
+      };
+      const variants = (parsed.variants || [])
+        .map((v, idx) => ({
+          angle: String(v.angle || `Variante ${idx + 1}`).trim().slice(0, 60),
+          title: String(v.title || '').trim().slice(0, 120),
+          body: String(v.body || '').trim().slice(0, 600),
+        }))
+        .filter((v) => v.title && v.body)
+        .slice(0, count);
+      if (!variants.length) {
+        throw new BadGatewayException("Aucune variante générée par le modèle local.");
+      }
+      return { variants, engine: localOut.engine, model: localOut.model };
+    } catch (err) {
+      if (err instanceof BadGatewayException) throw err;
+      throw new BadGatewayException("Format de variantes IA invalide. Réessayez.");
+    }
   }
 
   async sendContextualSms(

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Bot, RefreshCw, Sparkles, MessageSquare, Smartphone, Cpu, Cloud, ShieldCheck, SlidersHorizontal, CheckCircle2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Bot, RefreshCw, Sparkles, MessageSquare, Smartphone, Cpu, Cloud, ShieldCheck, SlidersHorizontal, CheckCircle2, Megaphone } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
 import { api } from '../../lib/api';
 
@@ -36,11 +37,34 @@ const SCENARIO_LABELS: Record<string, string> = {
   ORDER_PAID_DIGITAL: 'Commande Livre PDF payée',
   ORDER_PAID_PHYSICAL: 'Commande Physique / Service payée',
   ORDER_CASH_CONFIRMED: 'Paiement Cash confirmé',
+  PAYMENT_FAILED: 'Paiement échoué / annulé',
+  VENDOR_ORDER_CREDITED: 'Vendeur crédité',
+  DELIVERY_FEE_CREDITED: 'Course livreur créditée',
+  DELIVERY_FEE_PROPOSED: 'Tarif livraison proposé',
+  DELIVERY_FEE_REJECTED: 'Tarif livraison refusé',
+  DELIVERY_FEE_APPROVED: 'Tarif livraison approuvé',
+  CASH_PAYMENT_CONFIRMED: 'Confirmation paiement Cash',
+  PAYOUT_REQUESTED: 'Demande de retrait',
+  PAYOUT_STATUS: 'Statut retrait',
+  DELIVERY_ASSIGNED: 'Livreur assigné',
   DELIVERY_COMPLETED: 'Livraison terminée',
   STORE_CREATED_OR_SERVICE: 'Boutique ou module activé',
   VENDOR_PAYOUT_STATUS: 'Retrait vendeur approuvé / rejeté',
   DISPUTE_UPDATE: 'Mise à jour / Arbitrage litige',
   KYC_REVIEWED: 'Validation / Rejet KYC',
+  ORDER_CREATED: 'Nouvelle commande',
+  ORDER_SUBORDER_STATUS: 'Statut commande boutique',
+  ORDER_CANCELLED_EXPIRED: 'Commande expirée annulée',
+  DELIVERY_AVAILABLE: 'Course disponible',
+  NEGOTIATION_NEW_OFFER: 'Nouvelle offre négociation',
+  NEGOTIATION_COUNTER: 'Contre-proposition négociation',
+  NEGOTIATION_ACCEPTED: 'Offre négociation acceptée',
+  AD_CREATED: 'Campagne publicitaire créée',
+  AD_STATUS: 'Statut campagne publicitaire',
+  CHAT_MESSAGE: 'Nouveau message chat',
+  VENDOR_STORE_CREATED: 'Boutique créée',
+  VENDOR_STORE_STAFF_ADDED: 'Collaborateur ajouté',
+  PRODUCT_LOW_STOCK: 'Alerte stock bas',
 };
 
 const ROLE_LABELS: Record<string, string> = {
@@ -131,19 +155,28 @@ export function AiLogsPage() {
               Journal des Messages Automatiques IA
             </h1>
             <p className="mt-1 text-xs text-brume/70">
-              Activez ou mettez en pause la personnalisation IA et supervisez les notifications et SMS courts envoyés pour les 8 scénarios ciblés.
+              Activez ou mettez en pause la diversification IA et supervisez l’ensemble des notifications et SMS courts envoyés avec rotation de style anti-répétition.
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => loadLogs(scenario, channel)}
-            disabled={loading}
-            className="inline-flex items-center gap-2 rounded-card bg-white/10 hover:bg-white/15 border border-white/15 px-3.5 py-2 text-xs font-display font-semibold text-brume transition disabled:opacity-50"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>Actualiser</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to="/admin/broadcasts"
+              className="inline-flex items-center gap-2 rounded-card bg-safran hover:bg-safran/90 text-nuit px-3.5 py-2 text-xs font-display font-bold transition"
+            >
+              <Megaphone className="w-3.5 h-3.5" />
+              <span>Diffuser une annonce IA</span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => loadLogs(scenario, channel)}
+              disabled={loading}
+              className="inline-flex items-center gap-2 rounded-card bg-white/10 hover:bg-white/15 border border-white/15 px-3.5 py-2 text-xs font-display font-semibold text-brume transition disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>Actualiser</span>
+            </button>
+          </div>
         </div>
 
         {/* Super Admin AI Switch & Tone Control */}

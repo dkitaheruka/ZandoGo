@@ -26,6 +26,7 @@ const URGENT_TYPES = [
   'delivery.unassigned',
   'vendor_store.created',
   'kyc.submitted',
+  'admin.broadcast',
 ];
 
 function isUrgentNotification(type?: string): boolean {
