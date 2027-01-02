@@ -76,3 +76,49 @@ export function formatExactUsd(value: number | string | null | undefined): strin
   if (!Number.isFinite(num)) return '0.00';
   return num.toString().includes('.') ? num.toString().replace(/\.(\d)$/, '.$10') : `${num}.00`;
 }
+
+/**
+ * Frais fixes prélevés directement par MaishaPay en RDC (affichés au client mais NON envoyés
+ * en supplément dans `order.amount` pour éviter tout double prélèvement).
+ */
+export const MAISHAPAY_FEE_PERCENT = 3.5;
+
+export function computeDisplayedPaymentTotals(
+  baseAmountRaw: number,
+  zandogoFeePercentRaw: number,
+  isCashOnDelivery: boolean,
+  includeGatewayFee = !isCashOnDelivery,
+) {
+  const baseAmount = Math.max(0, Number(baseAmountRaw || 0));
+  if (isCashOnDelivery) {
+    const exact = Number(baseAmount.toFixed(2));
+    return {
+      baseAmount: exact,
+      zandogoFeePercent: 0,
+      zandogoFeeAmount: 0,
+      sentToGateway: exact,
+      maishaPayFeePercent: 0,
+      maishaPayFeeAmount: 0,
+      finalPayableTotal: exact,
+    };
+  }
+  const zandogoFeePercent = Math.max(0, Number(zandogoFeePercentRaw || 0));
+  const zandogoFeeAmount =
+    zandogoFeePercent > 0 ? Number(((baseAmount * zandogoFeePercent) / 100).toFixed(2)) : 0;
+  const sentToGateway = Number((baseAmount + zandogoFeeAmount).toFixed(2));
+  const maishaPayFeePercent = includeGatewayFee ? MAISHAPAY_FEE_PERCENT : 0;
+  const maishaPayFeeAmount =
+    maishaPayFeePercent > 0 ? Number(((sentToGateway * maishaPayFeePercent) / 100).toFixed(2)) : 0;
+  const finalPayableTotal = Number((sentToGateway + maishaPayFeeAmount).toFixed(2));
+
+  return {
+    baseAmount: Number(baseAmount.toFixed(2)),
+    zandogoFeePercent,
+    zandogoFeeAmount,
+    sentToGateway,
+    maishaPayFeePercent,
+    maishaPayFeeAmount,
+    finalPayableTotal,
+  };
+}
+

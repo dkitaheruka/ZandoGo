@@ -359,7 +359,7 @@ export function PricingSettingsPage() {
                     <Percent className="w-4 h-4 text-brume/40 absolute right-3.5 top-3" />
                   </div>
                   <p className="mt-1.5 text-[11px] text-brume/60 leading-relaxed">
-                    Laissez à <strong>0 %</strong> tant que <strong>MaishaPay (~3,5 %)</strong> prélève ses propres frais, pour éviter tout double prélèvement. Si vous saisissez un taux supérieur à 0 % (ex. 1,5 % ou 2 %), ce pourcentage ZandoGo sera automatiquement affiché au client et ajouté au montant transmis pour votre bénéfice.
+                    Les frais <strong>MaishaPay (3,5 %)</strong> sont déjà inclus automatiquement dans le total affiché au client (sans être renvoyés en double à MaishaPay). Laissez ce champ à <strong>0 %</strong> si vous ne prenez pas de marge supplémentaire sur la transaction, ou saisissez un taux (ex. 1,5 % ou 2 %) pour l’ajouter à votre bénéfice ZandoGo.
                   </p>
                 </div>
 

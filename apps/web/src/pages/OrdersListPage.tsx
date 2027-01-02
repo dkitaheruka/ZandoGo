@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { api, isRealApiMode } from '../lib/api';
 import { acceptAttribute, dataUrlToFile, readCompressedImageDataUrl, uploadFile, validateFile } from '../lib/upload';
+import { computeDisplayedPaymentTotals } from '../lib/money';
 import { buildFallbackInvoiceFromOrder, downloadOfficialInvoicePdf } from '../lib/invoice-pdf';
 import { useStore } from '../lib/store-context';
 import { useAuth } from '../lib/auth-context';
@@ -712,56 +713,63 @@ export function OrdersListPage() {
                       autoDetectedCode={detectOperatorFromPhone(payPhone)}
                     />
                     {(() => {
-                      const pct =
-                        selectedMethod === 'CASH_ON_DELIVERY'
-                          ? 0
-                          : Math.max(0, Number(pricing?.paymentTransactionFeePercent ?? 0));
-                      const baseAmt = Number(order.total || 0);
-                      const feeAmt = pct > 0 ? Number(((baseAmt * pct) / 100).toFixed(2)) : 0;
-                      const exactAmt = Number((baseAmt + feeAmt).toFixed(2));
+                      const isCash = selectedMethod === 'CASH_ON_DELIVERY';
+                      const isCard = selectedMethod === 'CARD_STRIPE';
+                      const totals = computeDisplayedPaymentTotals(
+                        Number(order.total || 0),
+                        Number(pricing?.paymentTransactionFeePercent ?? 0),
+                        isCash,
+                        !isCash && !isCard,
+                      );
                       return (
                         <>
                           <div className="p-3 rounded-card bg-white border border-encre/15 text-xs space-y-1">
-                            {pct > 0 && (
-                              <>
-                                <div className="flex justify-between text-encre/70">
-                                  <span>Sous-total commande</span>
-                                  <span className="font-mono">{formatPrimaryPrice(baseAmt)}</span>
-                                </div>
-                                <div className="flex justify-between text-encre/70">
-                                  <span>Frais de service ZandoGo ({pct}%)</span>
-                                  <span className="font-mono">+{formatPrimaryPrice(feeAmt)}</span>
-                                </div>
-                              </>
+                            {(totals.zandogoFeePercent > 0 || totals.maishaPayFeePercent > 0) && (
+                              <div className="flex justify-between text-encre/70">
+                                <span>Sous-total commande</span>
+                                <span className="font-mono">{formatPrimaryPrice(totals.baseAmount)}</span>
+                              </div>
+                            )}
+                            {totals.zandogoFeePercent > 0 && (
+                              <div className="flex justify-between text-encre/70">
+                                <span>Frais de service ZandoGo ({totals.zandogoFeePercent}%)</span>
+                                <span className="font-mono">+{formatPrimaryPrice(totals.zandogoFeeAmount)}</span>
+                              </div>
+                            )}
+                            {totals.maishaPayFeePercent > 0 && (
+                              <div className="flex justify-between text-encre/70">
+                                <span>Frais MaishaPay ({totals.maishaPayFeePercent}%)</span>
+                                <span className="font-mono">+{formatPrimaryPrice(totals.maishaPayFeeAmount)}</span>
+                              </div>
                             )}
                             <div
                               className={`flex justify-between font-display font-bold text-nuit ${
-                                pct > 0 ? 'pt-1 border-t border-encre/10' : ''
+                                totals.zandogoFeePercent > 0 || totals.maishaPayFeePercent > 0
+                                  ? 'pt-1 border-t border-encre/10'
+                                  : ''
                               }`}
                             >
                               <span>
-                                {selectedMethod === 'CASH_ON_DELIVERY'
+                                {isCash
                                   ? 'Total à régler à la livraison'
-                                  : 'Total ZandoGo transmis au paiement'}
+                                  : isCard
+                                  ? 'Total ZandoGo à payer'
+                                  : 'Total à payer (écran PIN MaishaPay)'}
                               </span>
-                              <span className="text-seve">{formatPrimaryPrice(exactAmt)}</span>
+                              <span className="text-seve">{formatPrimaryPrice(totals.finalPayableTotal)}</span>
                             </div>
-                            {selectedMethod !== 'CASH_ON_DELIVERY' && (
+                            {!isCash && (
                               <p className="text-[11px] text-encre/60 leading-snug pt-0.5">
-                                {selectedMethod === 'CARD_STRIPE' ? (
+                                {isCard ? (
                                   <>
-                                    {pct > 0
-                                      ? `Ce total inclut les frais ZandoGo (${pct} %). `
+                                    {totals.zandogoFeePercent > 0
+                                      ? `Ce total inclut les frais ZandoGo (${totals.zandogoFeePercent} %). `
                                       : 'ZandoGo n’ajoute aucun frais (0 %). '}
-                                    Des frais de passerelle ou bancaires peuvent être appliqués lors du paiement.
+                                    Des frais bancaires ou de passerelle peuvent s’ajouter lors du paiement.
                                   </>
                                 ) : (
                                   <>
-                                    Paiement traité via <strong>MaishaPay</strong> : sur l’écran de saisie du code PIN, le nom affiché sera <strong>MaishaPay</strong>.{' '}
-                                    {pct > 0
-                                      ? `Ce total inclut les frais ZandoGo (${pct} %).`
-                                      : 'ZandoGo n’ajoute aucun frais (0 %).'}{' '}
-                                    Les frais <strong>MaishaPay (~3,5 %)</strong> et éventuels frais opérateur sont calculés directement par MaishaPay.
+                                    Paiement traité via <strong>MaishaPay</strong> : sur l’écran de saisie du code PIN, le nom affiché sera <strong>MaishaPay</strong>. Ce montant inclut déjà les frais <strong>MaishaPay ({totals.maishaPayFeePercent}%)</strong> (sans double prélèvement ; montant net transmis : {formatPrimaryPrice(totals.sentToGateway)}).
                                   </>
                                 )}
                               </p>
@@ -792,7 +800,7 @@ export function OrdersListPage() {
                               <span>
                                 {payingOrderId === order.id
                                   ? 'Validation…'
-                                  : `Payer ${formatPrimaryPrice(exactAmt)} (${OPERATOR_META[selectedMethod]?.shortLabel || 'Mobile Money'})`}
+                                  : `Payer ${formatPrimaryPrice(totals.finalPayableTotal)} (${OPERATOR_META[selectedMethod]?.shortLabel || 'Mobile Money'})`}
                               </span>
                             </button>
                           </div>
