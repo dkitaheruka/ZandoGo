@@ -300,6 +300,17 @@ export class ChatService {
       googleMapsUrl = sharedUrl.href;
     }
 
+    let isDirectionsUrl = false;
+    try {
+      const parsed = new URL(googleMapsUrl);
+      isDirectionsUrl =
+        /^\/maps\/dir(?:\/|$)/i.test(parsed.pathname) ||
+        parsed.searchParams.has('destination') ||
+        parsed.searchParams.has('daddr');
+    } catch {
+      isDirectionsUrl = false;
+    }
+
     let distanceKm: number | null = null;
     if (conv.type === 'CUSTOMER_DELIVERY' && conv.orderId) {
       const pickup = await this.prisma.delivery.findFirst({
@@ -317,7 +328,7 @@ export class ChatService {
     const location = {
       lat: dto.lat,
       lng: dto.lng,
-      label: dto.label || 'Position partagée',
+      label: dto.label || (isDirectionsUrl ? 'Itinéraire partagé' : 'Position partagée'),
       googleMapsUrl,
     };
 
@@ -327,12 +338,16 @@ export class ChatService {
       distanceKm,
     };
 
+    const contentPrefix = isDirectionsUrl
+      ? 'Itinéraire Google Maps partagé'
+      : 'Position Google Maps partagée';
+
     const [message] = await this.prisma.$transaction([
       this.prisma.message.create({
         data: {
           conversationId,
           senderId: user.id,
-          content: `Position Google Maps partagée : ${location.label}${distanceKm !== null ? ` (${distanceKm} km du point de retrait)` : ''} — ${googleMapsUrl}`,
+          content: `${contentPrefix} : ${location.label}${distanceKm !== null ? ` (${distanceKm} km du point de retrait)` : ''} — ${googleMapsUrl}`,
           sourceLanguage: 'fr',
           metadata: { kind: 'LOCATION', ...location, distanceKm },
         },

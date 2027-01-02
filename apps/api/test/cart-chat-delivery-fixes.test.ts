@@ -192,6 +192,53 @@ describe('ChatService courier-to-customer routing', () => {
     expect(conv.id).toBe('conv-drv');
     expect(createdParticipants.map((p) => p.userId).sort()).toEqual(['customer-1', 'driver-1']);
   });
+
+  it('labels Google Maps directions URLs as itinerary and preserves pin labeling', async () => {
+    const savedMessages: any[] = [];
+    const prisma: any = {
+      conversationParticipant: { findUnique: async () => ({ id: 'cp-1' }) },
+      conversation: {
+        findUnique: async () => ({
+          id: 'conv-1',
+          type: 'CUSTOMER_VENDOR',
+          orderId: null,
+          metadata: {},
+        }),
+        update: async () => ({}),
+      },
+      message: {
+        create: async ({ data }: any) => {
+          const msg = { id: `m-${savedMessages.length + 1}`, ...data, createdAt: new Date() };
+          savedMessages.push(msg);
+          return msg;
+        },
+      },
+      $transaction: async (ops: any[]) => Promise.all(ops),
+    };
+    const service = new ChatService(
+      prisma,
+      {} as any,
+      {} as any,
+      { getUserStatus: () => ({ isOnline: true, lastSeenAt: null }) } as any,
+    );
+    const user = { id: 'customer-1', email: 'c@test.cd', roles: [{ role: RoleName.CUSTOMER }] } as any;
+
+    const dirRes = await service.shareLocation(user, 'conv-1', {
+      lat: -1.6741,
+      lng: 29.2285,
+      googleMapsUrl: 'https://www.google.com/maps/dir/?api=1&destination=-1.6741,29.2285&travelmode=driving',
+    });
+    expect(dirRes.location.label).toBe('Itinéraire partagé');
+    expect(savedMessages[0].content).toContain('Itinéraire Google Maps partagé');
+
+    const pinRes = await service.shareLocation(user, 'conv-1', {
+      lat: -1.6741,
+      lng: 29.2285,
+      googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=-1.6741,29.2285',
+    });
+    expect(pinRes.location.label).toBe('Position partagée');
+    expect(savedMessages[1].content).toContain('Position Google Maps partagée');
+  });
 });
 
 describe('CreateProductDto pricingUnit compatibility', () => {

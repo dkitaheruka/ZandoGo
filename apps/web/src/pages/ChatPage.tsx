@@ -53,34 +53,64 @@ interface EnrichedConversation extends Conversation {
   negotiationId?: string;
 }
 
-const GOMA_ZONES = [
-  { label: 'Goma · Himbi (Av. du Tourisme)', lat: -1.6815, lng: 29.2115 },
-  { label: 'Goma · Les Volcans (Signers)', lat: -1.6741, lng: 29.2285 },
-  { label: 'Goma · Katindo / Terminus', lat: -1.6660, lng: 29.2180 },
-  { label: 'Karisimbi · Birere / Kituku', lat: -1.6685, lng: 29.2420 },
-  { label: 'Karisimbi · Ndosho / Mabanga', lat: -1.6460, lng: 29.2080 },
-  { label: 'Goma · Keshero / Lac Vert', lat: -1.6620, lng: 29.1850 },
+const QUICK_DESTINATIONS = [
+  { label: 'Kinshasa', lat: -4.3217, lng: 15.3125 },
+  { label: 'Lubumbashi', lat: -11.6609, lng: 27.4794 },
+  { label: 'Goma', lat: -1.6741, lng: 29.2285 },
+  { label: 'Bukavu', lat: -2.5083, lng: 28.8608 },
+  { label: 'Kisangani', lat: 0.5153, lng: 25.1910 },
+  { label: 'Butembo', lat: 0.1416, lng: 29.2912 },
+  { label: 'Beni', lat: 0.4911, lng: 29.4731 },
+  { label: 'Kolwezi', lat: -10.7148, lng: 25.4667 },
+  { label: 'Matadi', lat: -5.8167, lng: 13.4500 },
+  { label: 'Bunia', lat: 1.5594, lng: 30.2522 },
+  { label: 'Kigali (Rwanda)', lat: -1.9441, lng: 30.0619 },
+  { label: 'Bujumbura (Burundi)', lat: -3.3822, lng: 29.3644 },
 ];
 
+function isGoogleMapsDirectionsUrl(raw?: string | null): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    return (
+      /^\/maps\/dir(?:\/|$)/i.test(parsed.pathname) ||
+      parsed.searchParams.has('destination') ||
+      parsed.searchParams.has('daddr')
+    );
+  } catch {
+    return /\/maps\/dir(?:\/|\?|$)/i.test(raw) || /[?&](?:destination|daddr)=/i.test(raw);
+  }
+}
+
+function buildGoogleMapsDirectionsUrl(coords: { lat: number; lng: number }): string {
+  return `https://www.google.com/maps/dir/?api=1&destination=${coords.lat},${coords.lng}&travelmode=driving`;
+}
+
+function buildGoogleMapsPinUrl(coords: { lat: number; lng: number }): string {
+  return `https://www.google.com/maps/search/?api=1&query=${coords.lat},${coords.lng}`;
+}
+
 function extractGoogleMapsCoords(raw: string): { lat: number; lng: number } | null {
+  const destMatch = raw.match(/[?&](?:destination|daddr)=(-?\d+\.\d+)(?:%2C|,)\s*(-?\d+\.\d+)/i);
+  if (destMatch) return { lat: Number(destMatch[1]), lng: Number(destMatch[2]) };
   const placeMatch = raw.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
   if (placeMatch) return { lat: Number(placeMatch[1]), lng: Number(placeMatch[2]) };
   const atMatch = raw.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
   if (atMatch) return { lat: Number(atMatch[1]), lng: Number(atMatch[2]) };
-  const qMatch = raw.match(/[?&](?:q|query|ll)=(-?\d+\.\d+),(-?\d+\.\d+)/);
+  const qMatch = raw.match(/[?&](?:q|query|ll)=(-?\d+\.\d+)(?:%2C|,)\s*(-?\d+\.\d+)/i);
   if (qMatch) return { lat: Number(qMatch[1]), lng: Number(qMatch[2]) };
   const plainMatch = raw.match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
   if (plainMatch) return { lat: Number(plainMatch[1]), lng: Number(plainMatch[2]) };
   return null;
 }
 
-function parseGoogleMapsShare(raw: string): { url: string; coords: { lat: number; lng: number } } | null {
+function parseGoogleMapsShare(raw: string): { url: string; coords: { lat: number; lng: number }; isDirections: boolean } | null {
   try {
     const url = new URL(raw.trim());
     const allowedHosts = ['google.com', 'www.google.com', 'maps.google.com', 'maps.app.goo.gl', 'goo.gl'];
     if (url.protocol !== 'https:' || !allowedHosts.includes(url.hostname)) return null;
     const coords = extractGoogleMapsCoords(url.href);
-    return coords ? { url: url.href, coords } : null;
+    return coords ? { url: url.href, coords, isDirections: isGoogleMapsDirectionsUrl(url.href) } : null;
   } catch {
     return null;
   }
@@ -92,6 +122,7 @@ interface ResolvedMessageLocation {
   label: string;
   googleMapsUrl: string;
   distanceKm?: number;
+  isDirections: boolean;
 }
 
 const URL_IN_TEXT_REGEX = /(https?:\/\/[^\s<>"{}|\\^`[\]]+)/gi;
@@ -112,12 +143,14 @@ function resolveMessageLocation(m: ChatMessage): ResolvedMessageLocation | null 
   if (m.location) {
     const safe = safeGoogleMapsUrl(m.location.googleMapsUrl);
     if (safe) {
+      const isDirections = isGoogleMapsDirectionsUrl(safe);
       return {
         lat: Number.isFinite(m.location.lat) ? m.location.lat : undefined,
         lng: Number.isFinite(m.location.lng) ? m.location.lng : undefined,
-        label: m.location.label || 'Position partagée',
+        label: m.location.label || (isDirections ? 'Itinéraire partagé' : 'Position partagée'),
         googleMapsUrl: safe,
         distanceKm: m.location.distanceKm,
+        isDirections,
       };
     }
   }
@@ -125,23 +158,32 @@ function resolveMessageLocation(m: ChatMessage): ResolvedMessageLocation | null 
   if (meta && meta.kind === 'LOCATION') {
     const safe = safeGoogleMapsUrl(meta.googleMapsUrl);
     if (safe) {
+      const isDirections = isGoogleMapsDirectionsUrl(safe);
       return {
         lat: typeof meta.lat === 'number' && Number.isFinite(meta.lat) ? meta.lat : undefined,
         lng: typeof meta.lng === 'number' && Number.isFinite(meta.lng) ? meta.lng : undefined,
-        label: typeof meta.label === 'string' && meta.label.trim() ? meta.label.trim() : 'Position partagée',
+        label:
+          typeof meta.label === 'string' && meta.label.trim()
+            ? meta.label.trim()
+            : isDirections
+              ? 'Itinéraire partagé'
+              : 'Position partagée',
         googleMapsUrl: safe,
         distanceKm: typeof meta.distanceKm === 'number' && Number.isFinite(meta.distanceKm) ? meta.distanceKm : undefined,
+        isDirections,
       };
     }
   }
   const extractedUrl = extractGoogleMapsUrlFromText(m.content);
   if (extractedUrl) {
     const coords = extractGoogleMapsCoords(extractedUrl);
+    const isDirections = isGoogleMapsDirectionsUrl(extractedUrl);
     return {
       lat: coords?.lat,
       lng: coords?.lng,
-      label: 'Position Google Maps partagée',
+      label: isDirections ? 'Itinéraire Google Maps partagé' : 'Position Google Maps partagée',
       googleMapsUrl: extractedUrl,
+      isDirections,
     };
   }
   return null;
@@ -155,7 +197,7 @@ function stripLocationUrlFromText(text: string, url: string, hasStructuredLabel:
     .replace(/\s{2,}/g, ' ')
     .trim();
   // Si la carte affiche déjà le libellé structuré, on masque le préfixe redondant
-  if (hasStructuredLabel && /^Position Google Maps partag[ée]e\s*:?/i.test(withoutUrl)) {
+  if (hasStructuredLabel && /^(?:Position|Itin[ée]raire) Google Maps partag[ée]e?\s*:?/i.test(withoutUrl)) {
     return '';
   }
   return withoutUrl;
@@ -261,6 +303,7 @@ export function ChatPage() {
 
   // Google Maps Sharing & Delivery Fee Negotiation inside Chat
   const [mapsModalOpen, setMapsModalOpen] = useState(false);
+  const [mapsShareMode, setMapsShareMode] = useState<'ROUTE' | 'PIN'>('ROUTE');
   const [mapsUrlInput, setMapsUrlInput] = useState('');
   const [mapsError, setMapsError] = useState<string | null>(null);
   const [deliveryOfferInput, setDeliveryOfferInput] = useState('5');
@@ -502,15 +545,23 @@ export function ChatPage() {
     }
   }
 
-  async function handleSendLocation(coords: { lat: number; lng: number }, label: string, customUrl?: string) {
+  async function handleSendLocation(
+    coords: { lat: number; lng: number },
+    label: string,
+    customUrl?: string,
+    mode: 'ROUTE' | 'PIN' = mapsShareMode,
+  ) {
     if (!activeId) return;
     setDeliveryBusy(true);
     setMapsError(null);
     try {
       const googleMapsUrl =
-        customUrl && customUrl.startsWith('http')
+        customUrl && customUrl.startsWith('https://')
           ? customUrl
-          : `https://www.google.com/maps/search/?api=1&query=${coords.lat},${coords.lng}`;
+          : mode === 'ROUTE'
+            ? buildGoogleMapsDirectionsUrl(coords)
+            : buildGoogleMapsPinUrl(coords);
+      const isDirections = isGoogleMapsDirectionsUrl(googleMapsUrl);
       const { data } = await api.post(`/chat/conversations/${activeId}/location`, {
         lat: coords.lat,
         lng: coords.lng,
@@ -531,9 +582,11 @@ export function ChatPage() {
       );
       setMapsModalOpen(false);
       setMapsUrlInput('');
-      setAcceptingNotice(data.distanceKm !== null && data.distanceKm !== undefined
-        ? `Position ou itinéraire partagé (${data.distanceKm} km du point de retrait).`
-        : 'Position ou itinéraire partagé dans la conversation.');
+      setAcceptingNotice(
+        data.distanceKm !== null && data.distanceKm !== undefined
+          ? `${isDirections ? 'Itinéraire partagé' : 'Position partagée'} (${data.distanceKm} km du point de retrait).`
+          : `${isDirections ? 'Itinéraire partagé' : 'Position partagée'} dans la conversation.`,
+      );
     } catch (error: any) {
       setMapsError(error?.response?.data?.message || 'Impossible de partager ce point. Vérifiez la connexion et réessayez.');
     } finally {
@@ -894,13 +947,14 @@ export function ChatPage() {
                 type="button"
                 onClick={() => {
                   setMapsError(null);
+                  setMapsShareMode('ROUTE');
                   setMapsModalOpen(true);
                 }}
                 className="inline-flex min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-seve/10 px-3 text-xs font-display font-bold text-seve transition hover:bg-seve/20"
-                title="Partager une position ou un trajet Google Maps"
+                title="Partager un itinéraire ou une position Google Maps"
               >
-                <MapPin className="h-3.5 w-3.5 shrink-0" />
-                <span>Position</span>
+                <Navigation className="h-3.5 w-3.5 shrink-0" />
+                <span>Itinéraire</span>
               </button>
             </div>
 
@@ -1095,7 +1149,7 @@ export function ChatPage() {
                         Article : <strong className="text-nuit tabular-nums">${unitPrice} × {activeNegotiation.requestedQty} pcs</strong>
                       </span>
                       <span>
-                        Transport : <strong className="text-nuit tabular-nums">${deliveryFee}</strong> ({activeNegotiation.destinationCity || 'Goma'})
+                        Transport : <strong className="text-nuit tabular-nums">${deliveryFee}</strong> ({activeNegotiation.destinationCity || activeConv.city || 'Ville à préciser'})
                       </span>
                     </div>
                   )}
@@ -1299,9 +1353,20 @@ export function ChatPage() {
                                         : 'bg-seve/15 text-seve'
                                     }`}
                                   >
-                                    <MapPin className="h-4 w-4" />
+                                    {resolvedLocation.isDirections ? (
+                                      <Navigation className="h-4 w-4" />
+                                    ) : (
+                                      <MapPin className="h-4 w-4" />
+                                    )}
                                   </span>
                                   <div className="min-w-0 flex-1">
+                                    <p
+                                      className={`text-[10px] font-semibold uppercase tracking-wide ${
+                                        mine ? 'text-safran' : 'text-seve'
+                                      }`}
+                                    >
+                                      {resolvedLocation.isDirections ? 'Itinéraire guidé' : 'Position fixe'}
+                                    </p>
                                     <p
                                       className={`break-words font-display text-xs font-bold leading-snug ${
                                         mine ? 'text-white' : 'text-nuit'
@@ -1339,9 +1404,34 @@ export function ChatPage() {
                                   }`}
                                 >
                                   <Navigation className="h-3.5 w-3.5 shrink-0" />
-                                  <span>Ouvrir dans Google Maps</span>
+                                  <span>
+                                    {resolvedLocation.isDirections
+                                      ? "Ouvrir l'itinéraire Google Maps"
+                                      : 'Ouvrir dans Google Maps'}
+                                  </span>
                                   <ExternalLink className="h-3 w-3 shrink-0" />
                                 </a>
+                                {!resolvedLocation.isDirections &&
+                                  typeof resolvedLocation.lat === 'number' &&
+                                  typeof resolvedLocation.lng === 'number' && (
+                                    <a
+                                      href={buildGoogleMapsDirectionsUrl({
+                                        lat: resolvedLocation.lat,
+                                        lng: resolvedLocation.lng,
+                                      })}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className={`flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-semibold transition ${
+                                        mine
+                                          ? 'bg-white/15 text-white hover:bg-white/25'
+                                          : 'bg-white text-seve hover:bg-seve/10'
+                                      }`}
+                                    >
+                                      <Navigation className="h-3 w-3 shrink-0" />
+                                      <span>Tracer l&apos;itinéraire</span>
+                                      <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                                    </a>
+                                  )}
                               </div>
                             )}
 
@@ -1605,11 +1695,21 @@ export function ChatPage() {
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <h3 className="flex items-center gap-2 font-display text-base font-bold text-nuit">
-                  <MapPin className="h-4 w-4 shrink-0 text-seve" />
-                  <span>Partager une position</span>
+                  {mapsShareMode === 'ROUTE' ? (
+                    <Navigation className="h-4 w-4 shrink-0 text-seve" />
+                  ) : (
+                    <MapPin className="h-4 w-4 shrink-0 text-seve" />
+                  )}
+                  <span>
+                    {mapsShareMode === 'ROUTE'
+                      ? 'Envoyer un itinéraire'
+                      : 'Partager une position'}
+                  </span>
                 </h3>
                 <p className="mt-1 text-xs leading-relaxed text-encre/60">
-                  Envoyez un point précis ou un lien Google Maps. Votre position n&apos;est jamais suivie en continu.
+                  {mapsShareMode === 'ROUTE'
+                    ? "Valable partout (toutes villes en RDC et ailleurs). Le destinataire ouvre directement le trajet guidé dans Google Maps (sans suivi continu)."
+                    : "Valable partout (toutes villes en RDC et ailleurs). Envoyez un repère fixe ou un lien Google Maps sans suivi continu."}
                 </p>
               </div>
               <button
@@ -1619,6 +1719,37 @@ export function ChatPage() {
                 aria-label="Fermer"
               >
                 <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1 rounded-xl bg-brume p-1" role="tablist" aria-label="Mode de partage">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mapsShareMode === 'ROUTE'}
+                onClick={() => setMapsShareMode('ROUTE')}
+                className={`flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-display font-bold transition ${
+                  mapsShareMode === 'ROUTE'
+                    ? 'bg-white text-seve shadow-2xs'
+                    : 'text-encre/60 hover:text-nuit'
+                }`}
+              >
+                <Navigation className="h-3.5 w-3.5 shrink-0" />
+                <span>Itinéraire</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mapsShareMode === 'PIN'}
+                onClick={() => setMapsShareMode('PIN')}
+                className={`flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-display font-bold transition ${
+                  mapsShareMode === 'PIN'
+                    ? 'bg-white text-nuit shadow-2xs'
+                    : 'text-encre/60 hover:text-nuit'
+                }`}
+              >
+                <MapPin className="h-3.5 w-3.5 shrink-0" />
+                <span>Position fixe</span>
               </button>
             </div>
 
@@ -1632,7 +1763,11 @@ export function ChatPage() {
                     (pos) =>
                       handleSendLocation(
                         { lat: pos.coords.latitude, lng: pos.coords.longitude },
-                        'Ma position actuelle',
+                        mapsShareMode === 'ROUTE'
+                          ? 'Itinéraire vers ma position'
+                          : 'Ma position actuelle',
+                        undefined,
+                        mapsShareMode,
                       ),
                     () =>
                       setMapsError(
@@ -1649,39 +1784,54 @@ export function ChatPage() {
               className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-seve px-4 font-display text-xs font-bold text-white transition hover:bg-seve/90 disabled:opacity-50"
             >
               <Navigation className="h-4 w-4 shrink-0" />
-              <span>Utiliser ma position actuelle</span>
+              <span>
+                {mapsShareMode === 'ROUTE'
+                  ? 'Utiliser ma position comme destination'
+                  : 'Utiliser ma position actuelle'}
+              </span>
             </button>
 
             <div className="space-y-2">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-encre/50">
-                Repères rapides à Goma
+                {mapsShareMode === 'ROUTE'
+                  ? 'Villes rapides (RDC & région)'
+                  : 'Repères rapides (RDC & région)'}
               </p>
-              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                {GOMA_ZONES.map((z) => (
+              <div className="grid grid-cols-2 gap-1.5">
+                {QUICK_DESTINATIONS.map((z) => (
                   <button
                     key={z.label}
                     type="button"
                     disabled={deliveryBusy}
-                    onClick={() => handleSendLocation({ lat: z.lat, lng: z.lng }, z.label)}
+                    onClick={() =>
+                      handleSendLocation({ lat: z.lat, lng: z.lng }, z.label, undefined, mapsShareMode)
+                    }
                     className="flex min-h-10 items-center gap-2 rounded-xl bg-brume/70 px-3 py-2 text-left text-xs font-medium text-nuit transition hover:bg-seve/10 hover:text-seve disabled:opacity-50"
                   >
-                    <MapPin className="h-3.5 w-3.5 shrink-0 text-seve" />
-                    <span className="truncate">{z.label.replace(/^(Goma|Karisimbi)\s*·\s*/, '')}</span>
+                    {mapsShareMode === 'ROUTE' ? (
+                      <Navigation className="h-3.5 w-3.5 shrink-0 text-seve" />
+                    ) : (
+                      <MapPin className="h-3.5 w-3.5 shrink-0 text-seve" />
+                    )}
+                    <span className="truncate">{z.label}</span>
                   </button>
                 ))}
               </div>
+              <p className="text-[11px] text-encre/50">
+                Pour une adresse exacte dans n&apos;importe quelle ville ou pays, utilisez votre GPS ci-dessus ou collez un lien Google Maps ci-dessous.
+              </p>
             </div>
 
             <div className="space-y-2 border-t border-encre/10 pt-3">
               <label className="block text-xs font-semibold text-nuit">
-                Ou coller un lien Google Maps
+                Ou coller un lien Google Maps (n&apos;importe quelle ville)
               </label>
               <div className="flex flex-col gap-2 sm:flex-row">
                 <input
                   type="url"
                   value={mapsUrlInput}
                   onChange={(e) => setMapsUrlInput(e.target.value)}
-                  placeholder="https://www.google.com/maps/..."
+                  placeholder="https://www.google.com/maps/dir/..."
                   className="min-h-10 min-w-0 flex-1 rounded-xl border border-encre/15 bg-brume/40 px-3 text-base text-nuit outline-none focus:border-seve focus:bg-white sm:text-xs"
                 />
                 <button
@@ -1691,11 +1841,18 @@ export function ChatPage() {
                     const parsed = parseGoogleMapsShare(mapsUrlInput);
                     if (!parsed) {
                       setMapsError(
-                        'Collez un lien Google Maps HTTPS qui contient les coordonnées du point ou du trajet.',
+                        'Collez un lien Google Maps HTTPS qui contient les coordonnées du trajet ou du point.',
                       );
                       return;
                     }
-                    handleSendLocation(parsed.coords, 'Point ou itinéraire Google Maps', parsed.url);
+                    handleSendLocation(
+                      parsed.coords,
+                      parsed.isDirections
+                        ? 'Itinéraire Google Maps partagé'
+                        : 'Point Google Maps partagé',
+                      parsed.url,
+                      parsed.isDirections ? 'ROUTE' : mapsShareMode,
+                    );
                   }}
                   className="min-h-10 shrink-0 rounded-xl bg-nuit px-4 font-display text-xs font-bold text-white transition hover:bg-nuit/90 disabled:opacity-40"
                 >

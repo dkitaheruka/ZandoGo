@@ -133,12 +133,18 @@ export class ChatController {
     @Body() body: ShareLocationDto,
   ) {
     const result = await this.chat.shareLocation(user, id, body);
-    this.gateway.emitMessage(
-      id,
-      result.message,
-      user.id,
-      body.label ? `Position partagée : ${body.label}` : 'Position GPS partagée',
-    );
+    const sharedUrl = result.location?.googleMapsUrl || body.googleMapsUrl || '';
+    const isDirections =
+      /\/maps\/dir(?:\/|\?|$)/i.test(sharedUrl) ||
+      /[?&](?:destination|daddr)=/i.test(sharedUrl);
+    const preview = isDirections
+      ? body.label
+        ? `Itinéraire partagé : ${body.label}`
+        : 'Itinéraire Google Maps partagé'
+      : body.label
+        ? `Position partagée : ${body.label}`
+        : 'Position GPS partagée';
+    this.gateway.emitMessage(id, result.message, user.id, preview);
     return result;
   }
 
