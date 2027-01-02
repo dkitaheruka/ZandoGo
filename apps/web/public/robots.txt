@@ -1,0 +1,25 @@
+User-agent: *
+Allow: /
+Allow: /products
+Allow: /stores
+Allow: /about
+Allow: /support
+Allow: /cgu
+Allow: /privacy
+Allow: /escrow-policy
+
+Disallow: /api/
+Disallow: /admin
+Disallow: /vendor
+Disallow: /cart
+Disallow: /checkout
+Disallow: /orders
+Disallow: /chat
+Disallow: /profile
+Disallow: /kyc
+Disallow: /delivery
+Disallow: /login
+Disallow: /register
+Disallow: /forgot-password
+
+Sitemap: /sitemap.xml

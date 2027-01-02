@@ -147,7 +147,7 @@ export function VendorLayout({
   }
 
   return (
-    <div className="min-h-screen flex bg-brume text-encre antialiased font-sans">
+    <div className="min-h-screen flex overflow-x-clip bg-brume text-encre antialiased font-sans">
       {/* Light Professional Sidebar */}
       <aside className="hidden lg:flex w-64 bg-white border-r border-encre/10 flex-col shrink-0 sticky top-0 h-screen z-20">
         {/* Brand Lockup */}
@@ -293,20 +293,20 @@ export function VendorLayout({
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Bar */}
-        <header className="h-14 lg:h-16 bg-white border-b border-encre/10 px-4 lg:px-8 flex items-center justify-between sticky top-0 z-30">
+        <header className="h-14 lg:h-16 bg-white border-b border-encre/10 px-3 sm:px-4 lg:px-8 flex items-center justify-between gap-2 sticky top-0 z-30">
           <div className="flex items-center gap-2 lg:gap-3 text-[11px] lg:text-xs text-encre/60 font-medium min-w-0">
-            <span className="text-nuit font-semibold">Console Fournisseur</span>
+            <span className="text-nuit font-semibold truncate">Console Fournisseur</span>
             <span className="hidden sm:inline">/</span>
             <span className="hidden sm:inline truncate text-encre/80">{resolvedStoreName}</span>
           </div>
 
-          <div className="flex items-center gap-2 lg:gap-4 text-xs">
+          <div className="flex items-center gap-1.5 sm:gap-2 lg:gap-4 text-xs shrink-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen((open) => !open)}
               aria-label={mobileMenuOpen ? 'Fermer le menu' : 'Ouvrir le menu'}
               aria-expanded={mobileMenuOpen}
-              className="lg:hidden inline-flex h-10 w-10 items-center justify-center rounded-card border border-encre/15 text-nuit"
+              className="lg:hidden inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-card border border-encre/15 text-nuit"
             >
               {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
             </button>
@@ -316,13 +316,15 @@ export function VendorLayout({
               to="/products"
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-card border border-encre/15 hover:border-safran/60 text-encre font-medium bg-brume/40 transition"
+              aria-label="Aperçu boutique en direct"
+              title="Aperçu boutique en direct"
+              className="inline-flex h-10 sm:h-auto items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-card border border-encre/15 hover:border-safran/60 text-encre font-medium bg-brume/40 transition shrink-0"
             >
-              <span>Aperçu boutique en direct</span>
-              <ExternalLink className="w-3.5 h-3.5 text-encre/50" />
+              <span className="hidden sm:inline">Aperçu boutique</span>
+              <ExternalLink className="w-3.5 h-3.5 text-encre/60" />
             </Link>
 
-            <div className="h-4 w-px bg-encre/10" />
+            <div className="hidden sm:block h-4 w-px bg-encre/10" />
 
             <div className="hidden sm:flex items-center gap-2">
               <div className="h-7 w-7 rounded-full bg-nuit text-safran flex items-center justify-center font-display font-bold text-xs">
@@ -357,7 +359,7 @@ export function VendorLayout({
         )}
 
         {/* Page Inner Container */}
-        <main className="flex-1 p-4 pb-24 sm:p-6 sm:pb-24 lg:p-8 lg:pb-8 overflow-y-auto">{children}</main>
+        <main className="flex-1 min-w-0 p-3.5 pb-[calc(5.25rem+env(safe-area-inset-bottom))] sm:p-6 sm:pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:p-8 lg:pb-8 overflow-y-auto">{children}</main>
       </div>
       <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t border-encre/10 bg-white/95 px-1 pb-[env(safe-area-inset-bottom)] pt-1 shadow-[0_-4px_16px_rgba(0,0,0,0.06)] backdrop-blur lg:hidden">
         {navItems.slice(0, 4).map((item) => {

@@ -250,7 +250,7 @@ export function ProductListPage() {
         </div>
 
         <form onSubmit={submit} className="flex flex-wrap sm:flex-nowrap w-full max-w-xl gap-2">
-          <div className="relative flex-1 min-w-[210px]">
+          <div className="relative flex-1 min-w-0 basis-full sm:basis-auto">
             <Search className="absolute left-3.5 top-3 w-4 h-4 text-encre/40" />
             <input
               id="product-search"
@@ -315,7 +315,7 @@ export function ProductListPage() {
       )}
 
       {/* One compact, expandable catalogue filter bar */}
-      <div className="sticky top-[calc(8.4rem+env(safe-area-inset-top))] z-20 -mx-2.5 mt-2 border-y border-encre/10 bg-brume/95 px-2.5 py-1 shadow-sm backdrop-blur-md sm:top-[calc(10.25rem+env(safe-area-inset-top))] sm:-mx-5 sm:px-5 lg:static lg:mx-0 lg:rounded-xl lg:border lg:bg-white/95 lg:px-2.5 lg:shadow-xs">
+      <div className="sticky top-[var(--zandogo-header-h,calc(10.9rem+env(safe-area-inset-top)))] z-20 -mx-2.5 mt-2 border-y border-encre/10 bg-brume/95 px-2.5 py-1 shadow-sm backdrop-blur-md sm:top-[var(--zandogo-header-h,calc(9.75rem+env(safe-area-inset-top)))] sm:-mx-5 sm:px-5 lg:static lg:mx-0 lg:rounded-xl lg:border lg:bg-white/95 lg:px-2.5 lg:shadow-xs">
         <div className="flex min-h-10 items-center gap-2">
           <label className="sr-only" htmlFor="catalogue-type-filter">Type d’offre</label>
           <select id="catalogue-type-filter" value={typeFilter} onChange={(event) => handleSelectType(event.target.value as TypeFilter)} className="min-h-10 max-w-[9rem] rounded-lg border border-encre/15 bg-white px-2.5 text-xs font-semibold text-nuit outline-none focus:border-seve">
@@ -418,7 +418,7 @@ export function ProductListPage() {
 
       {/* Floating Compare Bar */}
       {compareProducts.length > 0 && (
-        <div className="fixed bottom-[calc(10rem+env(safe-area-inset-bottom))] left-1/2 z-30 flex max-w-[calc(100vw-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-3 rounded-card border border-white/15 bg-nuit px-3 py-2.5 text-xs text-brume shadow-2xl sm:bottom-5 sm:flex-nowrap sm:gap-4 sm:px-5 sm:py-3">
+        <div className="fixed bottom-[calc(4.9rem+env(safe-area-inset-bottom))] left-3 right-16 z-30 flex flex-wrap items-center justify-between gap-2 rounded-card border border-white/15 bg-nuit px-3 py-2 text-xs text-brume shadow-2xl sm:left-1/2 sm:right-auto sm:max-w-[calc(100vw-8rem)] sm:-translate-x-1/2 sm:flex-nowrap sm:justify-center sm:gap-4 sm:px-5 sm:py-3 lg:bottom-5">
           <div className="flex items-center gap-2">
             <Scale className="w-4 h-4 text-safran" />
             <span className="font-display font-semibold">

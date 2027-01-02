@@ -1,6 +1,15 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api';
-import { acceptAttribute, UploadError, uploadFile, validateFile } from '../lib/upload';
+import {
+  acceptAttribute,
+  compressImageFileWithStats,
+  formatCompressionSummary,
+  formatFileSize,
+  UploadError,
+  uploadFile,
+  validateFile,
+  type CompressedImageResult,
+} from '../lib/upload';
 
 type KycType = 'ID_CARD' | 'VENDOR_LICENSE' | 'DRIVER_LICENSE';
 type KycStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
@@ -42,6 +51,8 @@ export function KycPage() {
   const [documents, setDocuments] = useState<KycDocument[]>([]);
   const [type, setType] = useState<KycType>('VENDOR_LICENSE');
   const [file, setFile] = useState<File | null>(null);
+  const [fileStats, setFileStats] = useState<CompressedImageResult | null>(null);
+  const [optimizing, setOptimizing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [documentsError, setDocumentsError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -83,6 +94,7 @@ export function KycPage() {
       const fileKey = await uploadFile(file, 'KYC_DOCUMENT');
       await api.post('/kyc/documents', { type, fileKey });
       setFile(null);
+      setFileStats(null);
       (e.target as HTMLFormElement).reset();
       await loadDocuments();
     } catch (err: unknown) {
@@ -173,25 +185,79 @@ export function KycPage() {
             required
             type="file"
             accept={acceptAttribute('KYC_DOCUMENT')}
-            disabled={submitting}
-            onChange={(e) => {
+            disabled={submitting || optimizing}
+            onChange={async (e) => {
               const selectedFile = e.target.files?.[0] ?? null;
-              setFile(selectedFile);
-              setError(selectedFile ? validateFile(selectedFile, 'KYC_DOCUMENT') : null);
+              setFileStats(null);
+              if (!selectedFile) {
+                setFile(null);
+                setError(null);
+                return;
+              }
+              const validationError = validateFile(selectedFile, 'KYC_DOCUMENT');
+              if (validationError) {
+                setFile(null);
+                setError(validationError);
+                return;
+              }
+              setError(null);
+              if (selectedFile.type === 'application/pdf') {
+                setFile(selectedFile);
+                return;
+              }
+              setOptimizing(true);
+              try {
+                // Haute netteté pour garder les textes de pièces lisibles (JPEG/PNG uniquement, jamais WebP pour KYC)
+                const result = await compressImageFileWithStats(selectedFile, {
+                  maxDimension: 2000,
+                  quality: 0.9,
+                  preferWebP: false,
+                  skipBelowBytes: 1.2 * 1024 * 1024,
+                });
+                setFile(result.file);
+                setFileStats(result.stats);
+              } catch {
+                setFile(selectedFile);
+              } finally {
+                setOptimizing(false);
+              }
             }}
             className="w-full rounded-card border border-encre/20 bg-brume/30 px-4 py-2.5 text-xs text-encre file:mr-4 file:py-1.5 file:px-3 file:rounded-card file:border-0 file:text-xs file:font-semibold file:bg-nuit file:text-brume hover:file:bg-nuit/90"
           />
-          <p className="mt-1.5 text-[11px] text-encre/50">
-            Votre document est stocké de façon privée et chiffrée. Il n'est consulté que par l'équipe de vérification ZandoGo.
+          {optimizing && (
+            <p className="mt-2 text-[11px] font-medium text-seve">
+              Optimisation haute netteté en cours…
+            </p>
+          )}
+          {file && !optimizing && (
+            <div className="mt-2 flex flex-wrap items-center gap-2 rounded-card border border-seve/25 bg-seve/5 px-3 py-2 text-[11px]">
+              <span className="font-semibold text-seve">
+                {file.type === 'application/pdf'
+                  ? 'Document PDF prêt'
+                  : fileStats?.compressed
+                  ? 'Photo optimisée haute netteté'
+                  : 'Netteté originale conservée'}
+              </span>
+              <span className="font-mono text-[10px] text-encre/75">
+                {file.type === 'application/pdf'
+                  ? `${formatFileSize(file.size)} · PDF`
+                  : fileStats
+                  ? formatCompressionSummary(fileStats)
+                  : formatFileSize(file.size)}
+              </span>
+            </div>
+          )}
+          <p className="mt-1.5 text-[11px] text-encre/55">
+            Les photos volumineuses (&gt; 1,2 Mo) sont automatiquement allégées en JPEG haute netteté pour préserver la lisibilité des textes. Les PDF restent intacts. Stockage privé et chiffré.
           </p>
         </div>
 
         <button
           type="submit"
-          disabled={submitting || loading}
+          disabled={submitting || loading || optimizing}
           className="w-full rounded-card bg-seve text-brume font-display font-bold py-3.5 hover:bg-seve/90 transition-colors disabled:opacity-60 text-xs shadow-xs"
         >
-          {submitting ? 'Envoi en cours…' : 'Soumettre le document'}
+          {optimizing ? 'Optimisation du document…' : submitting ? 'Envoi en cours…' : 'Soumettre le document'}
         </button>
       </form>
     </div>

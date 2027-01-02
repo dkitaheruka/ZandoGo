@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { X, ShoppingCart, Trash2, Plus, Minus, ShieldCheck, ArrowRight, Package, Truck } from 'lucide-react';
 import { api } from '../lib/api';
@@ -19,6 +19,15 @@ export function CartDrawer() {
     formatSecondaryPrice,
   } = useStore();
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isCartOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeCart();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isCartOpen, closeCart]);
 
   if (!isCartOpen) return null;
 
@@ -61,7 +70,12 @@ export function CartDrawer() {
         aria-hidden="true"
       />
 
-      <aside className="relative z-10 w-full max-w-md bg-brume text-encre h-full flex flex-col shadow-2xl border-l border-encre/15">
+      <aside
+        role="dialog"
+        aria-modal="true"
+        aria-label="Panier rapide"
+        className="relative z-10 w-full max-w-md bg-brume text-encre h-full flex flex-col shadow-2xl border-l border-encre/15"
+      >
         {/* Header */}
         <div className="px-6 py-4 bg-white border-b border-encre/10 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
@@ -227,7 +241,7 @@ export function CartDrawer() {
 
         {/* Footer */}
         {user && items.length > 0 && (
-          <div className="p-5 bg-white border-t border-encre/10 space-y-3">
+          <div className="p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] bg-white border-t border-encre/10 space-y-3">
             <div className="flex items-baseline justify-between">
               <div>
                 <span className="text-xs font-semibold text-encre/70 block">Sous-total estimé</span>

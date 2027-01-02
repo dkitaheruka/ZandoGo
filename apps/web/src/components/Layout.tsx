@@ -56,6 +56,7 @@ export function Layout({ children }: { children: ReactNode }) {
   const [translationUnavailable, setTranslationUnavailable] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const accountMenuRef = useRef<HTMLDivElement>(null);
+  const stickyChromeRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setTranslationUnavailable(false);
@@ -109,6 +110,27 @@ export function Layout({ children }: { children: ReactNode }) {
     document.addEventListener('mousedown', onClickOutside);
     return () => document.removeEventListener('mousedown', onClickOutside);
   }, []);
+
+  // Keep sticky filter bars aligned directly beneath the fixed top chrome (utility bar + header)
+  useEffect(() => {
+    if (isConsoleRoute) return;
+    const el = stickyChromeRef.current;
+    if (!el) return;
+    const syncHeight = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height);
+      if (h > 0) {
+        document.documentElement.style.setProperty('--zandogo-header-h', `${h}px`);
+      }
+    };
+    syncHeight();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncHeight) : null;
+    ro?.observe(el);
+    window.addEventListener('resize', syncHeight);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', syncHeight);
+    };
+  }, [isConsoleRoute, user, location.pathname]);
 
   if (isConsoleRoute) {
     return <>{children}</>;
@@ -165,87 +187,99 @@ export function Layout({ children }: { children: ReactNode }) {
     }`;
 
   return (
-    <div className="min-h-screen flex flex-col bg-brume text-encre antialiased font-sans">
-      {/* Top Utility Bar */}
-      <div className="hidden sm:block bg-nuit text-brume/90 text-[11px] font-sans border-b border-white/10">
-        <div className="mx-auto max-w-7xl px-3 sm:px-6 h-8 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-4 min-w-0">
-            <span className="inline-flex items-center gap-1.5 text-safran font-semibold truncate">
-              <ShieldCheck className="w-3.5 h-3.5 text-safran shrink-0" />
-              <span>Protection Acheteur ZandoGo : Séquestre 100% Garanti</span>
-            </span>
-            <span className="hidden lg:inline text-white/20">|</span>
-            <span className="hidden lg:inline-flex items-center gap-1 text-brume/75 truncate">
-              <Globe className="w-3 h-3 text-seve shrink-0" />
-              <span>Siège Goma (Nord-Kivu) · Vente & livraison dans toute la RDC et ses environs</span>
-            </span>
-          </div>
-
-          <div className="flex items-center gap-3 text-brume/75 shrink-0">
-            <span className="hidden sm:inline font-mono text-safran tabular-nums">
-              1 USD = {exchangeRate.toLocaleString('fr-FR')} CDF
-            </span>
-
-            <label className="hidden md:flex items-center gap-1.5 text-brume/75" title="Langue de toute la plateforme">
-              <Globe className="h-3.5 w-3.5 text-seve" />
-              <input
-                list="zandogo-interface-languages"
-                value={interfaceLanguageDraft}
-                onChange={(event) => setInterfaceLanguageDraft(event.target.value)}
-                onBlur={() => changeInterfaceLanguage(interfaceLanguageDraft)}
-                onKeyDown={(event) => { if (event.key === 'Enter') changeInterfaceLanguage(interfaceLanguageDraft); }}
-                aria-label="Langue de l’interface"
-                className="w-28 bg-transparent text-[10px] text-brume outline-none placeholder:text-brume/50"
-              />
-              <datalist id="zandogo-interface-languages">
-                {LANGUAGE_SUGGESTIONS.map((language) => <option key={language} value={language} />)}
-              </datalist>
-            </label>
-
-            {/* Live Currency Toggle */}
-            <div className="inline-flex items-center rounded-md bg-white/10 p-0.5 border border-white/15">
-              <button
-                type="button"
-                onClick={() => setCurrency('USD')}
-                className={`px-2 py-0.5 rounded text-[10px] font-display font-bold transition ${
-                  currency === 'USD' ? 'bg-safran text-nuit' : 'text-brume/75 hover:text-brume'
-                }`}
-              >
-                USD $
-              </button>
-              <button
-                type="button"
-                onClick={() => setCurrency('CDF')}
-                className={`px-2 py-0.5 rounded text-[10px] font-display font-bold transition ${
-                  currency === 'CDF' ? 'bg-safran text-nuit' : 'text-brume/75 hover:text-brume'
-                }`}
-              >
-                CDF
-              </button>
+    <div className="min-h-screen flex flex-col overflow-x-clip bg-brume text-encre antialiased font-sans">
+      {/* Sticky Top Chrome: Utility Bar (Langue + Taux USD-CDF) + Main Header */}
+      <div ref={stickyChromeRef} className="sticky top-0 z-30 shadow-xs">
+        {/* Top Utility Bar — always visible & fixed on mobile, tablet and desktop */}
+        <div className="bg-nuit text-brume/90 text-[11px] font-sans border-b border-white/10 pt-[env(safe-area-inset-top)]">
+          <div className="mx-auto max-w-7xl px-2.5 sm:px-6 h-8 flex items-center justify-between gap-2 sm:gap-3">
+            <div className="hidden sm:flex items-center gap-4 min-w-0">
+              <span className="inline-flex items-center gap-1.5 text-safran font-semibold truncate">
+                <ShieldCheck className="w-3.5 h-3.5 text-safran shrink-0" />
+                <span>Protection Acheteur ZandoGo : Séquestre 100% Garanti</span>
+              </span>
+              <span className="hidden lg:inline text-white/20">|</span>
+              <span className="hidden lg:inline-flex items-center gap-1 text-brume/75 truncate">
+                <Globe className="w-3 h-3 text-seve shrink-0" />
+                <span>Siège Goma (Nord-Kivu) · Vente & livraison dans toute la RDC et ses environs</span>
+              </span>
             </div>
 
-            {isAdmin && (
-              <Link to="/admin" className="hidden md:inline text-safran hover:underline font-semibold font-display">
-                Admin ↗
-              </Link>
-            )}
+            <div className="flex w-full sm:w-auto items-center justify-between sm:justify-end gap-1.5 sm:gap-3 text-brume/80 min-w-0">
+              <span className="font-mono text-[10px] sm:text-[11px] text-safran tabular-nums shrink-0 whitespace-nowrap">
+                <span className="sm:hidden">1$ = {exchangeRate.toLocaleString('fr-FR')} FC</span>
+                <span className="hidden sm:inline">1 USD = {exchangeRate.toLocaleString('fr-FR')} CDF</span>
+              </span>
+
+              <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+                <label
+                  className="flex items-center gap-1 rounded-md bg-white/10 sm:bg-transparent border border-white/15 sm:border-0 px-1.5 py-0.5 sm:p-0 text-brume/85 sm:text-brume/75"
+                  title="Langue de toute la plateforme"
+                >
+                  <Globe className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-seve shrink-0" aria-hidden="true" />
+                  <input
+                    list="zandogo-interface-languages"
+                    value={interfaceLanguageDraft}
+                    onChange={(event) => setInterfaceLanguageDraft(event.target.value)}
+                    onBlur={() => changeInterfaceLanguage(interfaceLanguageDraft)}
+                    onKeyDown={(event) => { if (event.key === 'Enter') changeInterfaceLanguage(interfaceLanguageDraft); }}
+                    aria-label="Langue de l’interface"
+                    placeholder="Langue"
+                    className="w-[4.75rem] sm:w-28 bg-transparent text-[10px] text-brume outline-none placeholder:text-brume/50"
+                  />
+                  <datalist id="zandogo-interface-languages">
+                    {LANGUAGE_SUGGESTIONS.map((language) => <option key={language} value={language} />)}
+                  </datalist>
+                </label>
+
+                {/* Live Currency Toggle */}
+                <div className="inline-flex items-center rounded-md bg-white/10 p-0.5 border border-white/15 shrink-0" role="group" aria-label="Devise d'affichage">
+                  <button
+                    type="button"
+                    onClick={() => setCurrency('USD')}
+                    aria-pressed={currency === 'USD'}
+                    className={`px-1.5 sm:px-2 py-0.5 rounded text-[10px] font-display font-bold transition ${
+                      currency === 'USD' ? 'bg-safran text-nuit' : 'text-brume/75 hover:text-brume'
+                    }`}
+                  >
+                    <span className="sm:hidden">USD</span>
+                    <span className="hidden sm:inline">USD $</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCurrency('CDF')}
+                    aria-pressed={currency === 'CDF'}
+                    className={`px-1.5 sm:px-2 py-0.5 rounded text-[10px] font-display font-bold transition ${
+                      currency === 'CDF' ? 'bg-safran text-nuit' : 'text-brume/75 hover:text-brume'
+                    }`}
+                  >
+                    CDF
+                  </button>
+                </div>
+
+                {isAdmin && (
+                  <Link to="/admin" className="hidden md:inline text-safran hover:underline font-semibold font-display">
+                    Admin ↗
+                  </Link>
+                )}
+              </div>
+            </div>
           </div>
         </div>
-      </div>
 
-      {/* Main Header Bar */}
-      <header className="border-b border-encre/10 bg-white/95 backdrop-blur-md sticky top-0 z-30 shadow-xs">
-        <div className="mx-auto max-w-7xl px-3 sm:px-6 h-14 lg:h-15 flex items-center justify-between gap-2 sm:gap-3 lg:gap-4">
+        {/* Main Header Bar */}
+        <header className="border-b border-encre/10 bg-white/95 backdrop-blur-md">
+          <div className="mx-auto max-w-7xl px-3 sm:px-6 h-14 lg:h-15 flex items-center justify-between gap-2 sm:gap-3 lg:gap-4">
           {/* Logo */}
-          <Link to="/" className="flex items-center gap-2.5 shrink-0 group">
-            <div className="h-9 w-9 rounded-card bg-nuit text-safran font-bold flex items-center justify-center font-display text-lg shadow-xs group-hover:scale-105 transition-transform">
+          <Link to="/" className="flex items-center gap-2 sm:gap-2.5 shrink-0 group min-w-0">
+            <div className="h-8 w-8 sm:h-9 sm:w-9 rounded-card bg-nuit text-safran font-bold flex items-center justify-center font-display text-base sm:text-lg shadow-xs group-hover:scale-105 transition-transform shrink-0">
               ZG
             </div>
-            <div>
-              <span className="text-xl sm:text-2xl font-display font-extrabold tracking-tight text-nuit">
+            <div className="min-w-0">
+              <span className="text-lg sm:text-2xl font-display font-extrabold tracking-tight text-nuit">
                 Zando<span className="text-seve">Go</span>
               </span>
-              <span className="block text-[9px] font-display font-semibold uppercase tracking-wider text-encre/50 -mt-1">
+              <span className="block text-[9px] font-display font-semibold uppercase tracking-wider text-encre/50 -mt-1 truncate">
                 RDC & Environs
               </span>
             </div>
@@ -320,8 +354,6 @@ export function Layout({ children }: { children: ReactNode }) {
               <Package className="w-5 h-5" />
             </Link>
 
-            {user && <span className="hidden lg:inline-flex"><NotificationsBell /></span>}
-
             {/* Quick Cart Drawer Trigger */}
             <button
               type="button"
@@ -340,13 +372,16 @@ export function Layout({ children }: { children: ReactNode }) {
 
             <div className="hidden lg:block h-5 w-px bg-encre/10 mx-1" />
 
+            {/* Notifications right next to the profile/account icon on mobile, tablet & desktop */}
+            {user && <span className="inline-flex"><NotificationsBell /></span>}
+
             {/* User Account Dropdown */}
             {user ? (
               <div className="relative" ref={accountMenuRef}>
                 <button
                   type="button"
                   onClick={() => setAccountMenuOpen((v) => !v)}
-                  className="flex items-center gap-2 p-1 pr-2 rounded-full hover:bg-encre/5 transition"
+                  className="flex items-center gap-1.5 sm:gap-2 p-1 sm:pr-2 rounded-full hover:bg-encre/5 transition"
                 >
                   <div className="h-8 w-8 rounded-full bg-nuit text-safran font-display font-bold text-xs flex items-center justify-center shrink-0 border border-white/10">
                     {(user.fullName || 'U')[0]}
@@ -492,18 +527,6 @@ export function Layout({ children }: { children: ReactNode }) {
             <Link to="/products?type=SERVICE" aria-current={navActive.service ? 'page' : undefined} className={mobilePillClass(navActive.service)}>Services</Link>
             <Link to="/vendor/new" aria-current={navActive.vendor ? 'page' : undefined} className={mobilePillClass(navActive.vendor)}>Vendre</Link>
             <Link to="/support" aria-current={navActive.support ? 'page' : undefined} className={mobilePillClass(navActive.support)}>Aide</Link>
-            <label className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-full border border-encre/10 bg-white px-3 py-1.5 font-semibold text-nuit" title="Traduire l’interface">
-              <Globe className="h-3.5 w-3.5 text-seve" aria-hidden="true" />
-              <input
-                list="zandogo-interface-languages"
-                value={interfaceLanguageDraft}
-                onChange={(event) => setInterfaceLanguageDraft(event.target.value)}
-                onBlur={() => changeInterfaceLanguage(interfaceLanguageDraft)}
-                onKeyDown={(event) => { if (event.key === 'Enter') changeInterfaceLanguage(interfaceLanguageDraft); }}
-                aria-label="Langue de toute la plateforme"
-                className="w-24 bg-transparent outline-none"
-              />
-            </label>
           </div>
         </nav>
 
@@ -540,7 +563,8 @@ export function Layout({ children }: { children: ReactNode }) {
             </Link>
           </div>
         </div>
-      </header>
+        </header>
+      </div>
 
       {/* Main Content Area */}
       <main className="flex-1 pb-[calc(4rem+env(safe-area-inset-bottom))] lg:pb-0">{children}</main>
@@ -552,14 +576,23 @@ export function Layout({ children }: { children: ReactNode }) {
         <Link
           to="/"
           aria-current={location.pathname === '/' ? 'page' : undefined}
-          className={`flex min-h-13 flex-col items-center justify-center gap-0.5 rounded-t-lg text-[10px] font-semibold ${
+          className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-t-lg text-[10px] font-semibold ${
             location.pathname === '/' ? 'text-seve' : 'text-encre/55'
           }`}
         >
           <Home className="h-5 w-5" />
           <span>Accueil</span>
         </Link>
-        <NotificationsBell variant="mobileNav" />
+        <Link
+          to={user ? '/orders' : '/login'}
+          aria-current={location.pathname.startsWith('/orders') ? 'page' : undefined}
+          className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-t-lg text-[10px] font-semibold ${
+            location.pathname.startsWith('/orders') ? 'text-seve' : 'text-encre/55'
+          }`}
+        >
+          <Package className="h-5 w-5" />
+          <span>Commandes</span>
+        </Link>
         <Link
           to={user ? '/chat' : '/login'}
           aria-current={location.pathname.startsWith('/chat') ? 'page' : undefined}
@@ -600,7 +633,7 @@ export function Layout({ children }: { children: ReactNode }) {
       </nav>
 
       {translationUnavailable && (
-        <div role="status" className="fixed bottom-[calc(7.9rem+env(safe-area-inset-bottom))] left-2 z-40 max-w-[14rem] rounded-lg bg-nuit px-3 py-2 text-[11px] text-white shadow-lg sm:bottom-4 sm:left-4">
+        <div role="status" className="fixed bottom-[calc(8.75rem+env(safe-area-inset-bottom))] left-3 z-40 max-w-[calc(100vw-5.25rem)] rounded-lg bg-nuit px-3 py-2 text-[11px] text-white shadow-lg lg:bottom-16 lg:left-4 lg:max-w-xs">
           Traduction indisponible pour le moment. L’interface reste en français.
         </div>
       )}
@@ -629,9 +662,9 @@ export function Layout({ children }: { children: ReactNode }) {
           </div>
 
           <div>
-            <h4 className="font-display font-semibold text-brume uppercase tracking-wider text-[11px] mb-3">
+            <h2 className="font-display font-semibold text-brume uppercase tracking-wider text-[11px] mb-3">
               Protection &amp; Confiance
-            </h4>
+            </h2>
             <ul className="space-y-2 text-brume/65">
               <li>
                 <Link to="/about" className="hover:text-safran transition-colors">
@@ -662,9 +695,9 @@ export function Layout({ children }: { children: ReactNode }) {
           </div>
 
           <div>
-            <h4 className="font-display font-semibold text-brume uppercase tracking-wider text-[11px] mb-3">
+            <h2 className="font-display font-semibold text-brume uppercase tracking-wider text-[11px] mb-3">
               Couverture Logistique RDC & Environs
-            </h4>
+            </h2>
             <ul className="space-y-2 text-brume/65">
               <li>Siège Goma · Grand Kivu (Bukavu, Butembo, Beni, Sake)</li>
               <li>Kinshasa, Lubumbashi, Kisangani, Kolwezi & Matadi</li>
@@ -674,9 +707,9 @@ export function Layout({ children }: { children: ReactNode }) {
           </div>
 
           <div>
-            <h4 className="font-display font-semibold text-brume uppercase tracking-wider text-[11px] mb-3">
+            <h2 className="font-display font-semibold text-brume uppercase tracking-wider text-[11px] mb-3">
               Paiements Sécurisés & SMS
-            </h4>
+            </h2>
             <div className="mb-2.5">
               <PaymentOperatorStrip compact dark />
             </div>

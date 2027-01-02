@@ -1018,6 +1018,21 @@ export class DeliveryService {
         ? 'PENDING_CUSTOMER_APPROVAL'
         : 'PENDING_DRIVER';
 
+    let safeGoogleMapsUrl: string | undefined;
+    if (dto.googleMapsUrl) {
+      let sharedUrl: URL;
+      try {
+        sharedUrl = new URL(dto.googleMapsUrl.trim());
+      } catch {
+        throw new BadRequestException('Lien Google Maps invalide');
+      }
+      const allowedHosts = new Set(['google.com', 'www.google.com', 'maps.google.com', 'maps.app.goo.gl', 'goo.gl']);
+      if (sharedUrl.protocol !== 'https:' || !allowedHosts.has(sharedUrl.hostname)) {
+        throw new BadRequestException('Le lien doit provenir de Google Maps en HTTPS');
+      }
+      safeGoogleMapsUrl = sharedUrl.href;
+    }
+
     const updated = await this.prisma.$transaction(async (tx) => {
       const row = await tx.delivery.update({
         where: { id: deliveryId },
@@ -1025,7 +1040,7 @@ export class DeliveryService {
           negotiatedFeeUsd: nextFee,
           feeNegotiationStatus: nextStatus,
           ...(dto.action === 'ACCEPT' && nextStatus === 'AGREED' ? { estimatedFee: nextFee } : {}),
-          ...(dto.googleMapsUrl ? { clientGoogleMapsUrl: dto.googleMapsUrl } : {}),
+          ...(safeGoogleMapsUrl ? { clientGoogleMapsUrl: safeGoogleMapsUrl } : {}),
         },
       });
 

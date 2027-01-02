@@ -21,10 +21,11 @@ import {
 import { api } from '../lib/api';
 import {
   acceptAttribute,
-  compressImageFile,
-  readCompressedImageDataUrl,
+  compressImageFileWithStats,
+  formatCompressionSummary,
   uploadFile,
   validateFile,
+  type CompressedImageResult,
 } from '../lib/upload';
 import {
   AI_LANGUAGES,
@@ -109,7 +110,12 @@ export function ChatPage() {
   const [autoTranslateEnabled, setAutoTranslateEnabled] = useState(true);
   const [translatingIds, setTranslatingIds] = useState<Record<string, boolean>>({});
   const [revealedOriginals, setRevealedOriginals] = useState<Record<string, boolean>>({});
-  const [pendingPhoto, setPendingPhoto] = useState<{ file: File; name: string; previewUrl: string } | null>(null);
+  const [pendingPhoto, setPendingPhoto] = useState<{
+    file: File;
+    name: string;
+    previewUrl: string;
+    stats: CompressedImageResult;
+  } | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
 
@@ -236,11 +242,8 @@ export function ChatPage() {
     }
 
     try {
-      const [{ dataUrl: previewUrl }, optimizedFile] = await Promise.all([
-        readCompressedImageDataUrl(file),
-        compressImageFile(file),
-      ]);
-      setPendingPhoto({ file: optimizedFile, name: optimizedFile.name, previewUrl });
+      const { file: optimizedFile, stats } = await compressImageFileWithStats(file);
+      setPendingPhoto({ file: optimizedFile, name: optimizedFile.name, previewUrl: stats.dataUrl, stats });
     } catch (err: any) {
       setPhotoError(err?.message || 'Impossible de charger cette photo.');
     }
@@ -1041,9 +1044,11 @@ export function ChatPage() {
                     alt={pendingPhoto.name}
                     className="h-12 w-12 rounded-lg object-cover border border-encre/15"
                   />
-                  <div className="text-xs">
+                  <div className="text-xs min-w-0">
                     <p className="font-semibold text-nuit truncate max-w-[200px]">{pendingPhoto.name}</p>
-                    <p className="text-[10px] text-seve">Prête à envoyer (ajoutez un message optionnel)</p>
+                    <p className="text-[10px] font-mono text-seve">
+                      {formatCompressionSummary(pendingPhoto.stats)}
+                    </p>
                   </div>
                   <button
                     type="button"

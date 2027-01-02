@@ -24,11 +24,15 @@ import { api, isRealApiMode } from '../../lib/api';
 import {
   acceptAttribute,
   dataUrlToFile,
+  formatCompressionSummary,
+  formatFileSize,
+  getFormatLabel,
   readCompressedImageDataUrl,
   readFileAsDataUrl,
   readVideoDurationSeconds,
   uploadFile,
   validateFile,
+  type CompressedImageResult,
 } from '../../lib/upload';
 import type {
   AudienceSegment,
@@ -158,7 +162,9 @@ export function CreateProductPage() {
   const [serviceDuration, setServiceDuration] = useState('');
   const [fulfillmentDetails, setFulfillmentDetails] = useState('');
 
-  const [uploadedImages, setUploadedImages] = useState<{ name: string; dataUrl: string; label: string }[]>([]);
+  const [uploadedImages, setUploadedImages] = useState<
+    { name: string; dataUrl: string; label: string; stats?: CompressedImageResult }[]
+  >([]);
   const [imageUploadError, setImageUploadError] = useState<string | null>(null);
   const [uploadedVideo, setUploadedVideo] = useState<{
     name: string;
@@ -336,7 +342,7 @@ export function CreateProductPage() {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
 
-    const validUrls: { name: string; dataUrl: string; label: string }[] = [];
+    const validUrls: { name: string; dataUrl: string; label: string; stats: CompressedImageResult }[] = [];
     for (const file of files) {
       const validationMsg = validateFile(file, 'PRODUCT_IMAGE');
       if (validationMsg) {
@@ -344,8 +350,8 @@ export function CreateProductPage() {
         continue;
       }
       try {
-        const { dataUrl } = await readCompressedImageDataUrl(file);
-        validUrls.push({ name: file.name, dataUrl, label: '' });
+        const result = await readCompressedImageDataUrl(file);
+        validUrls.push({ name: file.name, dataUrl: result.dataUrl, label: '', stats: result });
       } catch (err: any) {
         setImageUploadError(err?.message || 'Erreur lors du chargement de la photo.');
       }
@@ -783,7 +789,7 @@ export function CreateProductPage() {
                   </span>
                 </div>
                 <p className="text-[11px] text-encre/65 mt-0.5">
-                  Ajoutez 1 photo obligatoire, et jusqu’à 3 photos maximum selon votre préférence pour montrer différentes couleurs ou vues (JPEG, PNG ou WebP · max 5 Mo/photo). Utilisez &lt; &gt; pour ordonner.
+                  1 photo obligatoire, jusqu’à 3 max (JPEG, PNG ou WebP · max 5 Mo/photo). Optimisation automatique WebP/JPEG (≤ 1 440 px) pour un chargement rapide sur mobile sans perte visible de netteté.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -877,7 +883,12 @@ export function CreateProductPage() {
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
-                    <div className="p-2 border-t border-encre/10">
+                    <div className="p-2 border-t border-encre/10 space-y-1.5">
+                      {img.stats && (
+                        <p className="text-[10px] font-mono text-seve bg-seve/10 border border-seve/20 rounded px-1.5 py-0.5 leading-snug">
+                          {formatCompressionSummary(img.stats)}
+                        </p>
+                      )}
                       <input
                         type="text"
                         value={img.label}
@@ -1577,7 +1588,7 @@ export function CreateProductPage() {
                   </h3>
                 </div>
                 <p className="text-[11px] text-encre/65 mt-0.5">
-                  Idéal pour montrer le tombé du tissu, la prise en main ou le produit en mouvement dans la description (MP4, WebM ou MOV · max 15 Mo).
+                  MP4, WebM ou MOV · 10 secondes et 15 Mo max. La qualité HD d’origine est préservée sans recompression destructrice : filmez en 720p sur mobile pour un envoi rapide.
                 </p>
               </div>
 
@@ -1616,10 +1627,15 @@ export function CreateProductPage() {
             {uploadedVideo && (
               <div className="rounded-card border border-encre/15 bg-white p-3 space-y-2">
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
                     <span className="px-2 py-0.5 rounded-full bg-seve/15 text-seve font-mono font-bold text-[10px]">
                       {uploadedVideo.durationSec}s / 10s max
                     </span>
+                    {uploadedVideo.file && (
+                      <span className="px-2 py-0.5 rounded-full bg-nuit/5 border border-encre/15 text-nuit font-mono font-semibold text-[10px]">
+                        {formatFileSize(uploadedVideo.file.size)} / 15 Mo · {getFormatLabel(uploadedVideo.file.type)}
+                      </span>
+                    )}
                     <span className="truncate font-medium text-nuit">{uploadedVideo.name}</span>
                   </div>
                   <button

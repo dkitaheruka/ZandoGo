@@ -10,7 +10,15 @@ import {
   isNetworkError,
   type PendingDeliveryProof,
 } from '../lib/offline-delivery-queue';
-import { acceptAttribute, dataUrlToFile, readCompressedImageDataUrl, uploadFile, validateFile } from '../lib/upload';
+import {
+  acceptAttribute,
+  dataUrlToFile,
+  formatCompressionSummary,
+  readCompressedImageDataUrl,
+  uploadFile,
+  validateFile,
+  type CompressedImageResult,
+} from '../lib/upload';
 import type { DeliveryJob } from '../lib/types';
 
 type ProofType = 'PHOTO' | 'SIGNATURE' | 'OTP_CODE';
@@ -70,6 +78,7 @@ export function DeliveryCard({ job, onChanged }: { job: DeliveryJob; onChanged: 
   const [proofType, setProofType] = useState<ProofType>('OTP_CODE');
   const [fileUrl, setFileUrl] = useState('');
   const [proofPhotoError, setProofPhotoError] = useState<string | null>(null);
+  const [proofPhotoStats, setProofPhotoStats] = useState<CompressedImageResult | null>(null);
   const [otp, setOtp] = useState('');
   const [counterFee, setCounterFee] = useState(String(job.negotiatedFeeUsd ?? job.estimatedFee));
   const [confirmFail, setConfirmFail] = useState(false);
@@ -143,15 +152,16 @@ export function DeliveryCard({ job, onChanged }: { job: DeliveryJob; onChanged: 
     e.target.value = '';
     if (!file) return;
 
-    const msg = validateFile(file, 'CHAT_IMAGE');
+    const msg = validateFile(file, 'DELIVERY_PROOF');
     if (msg) {
       setProofPhotoError(msg);
       return;
     }
 
     try {
-      const { dataUrl } = await readCompressedImageDataUrl(file);
-      setFileUrl(dataUrl);
+      const result = await readCompressedImageDataUrl(file);
+      setFileUrl(result.dataUrl);
+      setProofPhotoStats(result);
     } catch (err: any) {
       setProofPhotoError(err?.message || 'Impossible de charger cette photo.');
     }
@@ -657,7 +667,7 @@ export function DeliveryCard({ job, onChanged }: { job: DeliveryJob; onChanged: 
                   <span>Depuis la galerie</span>
                   <input
                     type="file"
-                    accept={acceptAttribute('CHAT_IMAGE')}
+                    accept={acceptAttribute('DELIVERY_PROOF')}
                     onChange={handleProofPhotoSelect}
                     className="sr-only"
                   />
@@ -674,20 +684,38 @@ export function DeliveryCard({ job, onChanged }: { job: DeliveryJob; onChanged: 
                   />
                 </label>
               </div>
+              <p className="text-[11px] text-encre/55">
+                Optimisation auto WebP/JPEG (max 5 Mo) pour un envoi rapide sur le terrain.
+              </p>
 
               {proofPhotoError && <p className="text-xs text-wax">{proofPhotoError}</p>}
 
               {fileUrl && (
-                <div className="relative inline-block rounded-card overflow-hidden border border-encre/15 bg-brume/40">
-                  <img src={fileUrl} alt="Preuve photo du colis" className="h-24 w-32 object-cover block" />
-                  <button
-                    type="button"
-                    onClick={() => setFileUrl('')}
-                    className="absolute top-1 right-1 p-1 rounded-full bg-nuit/80 text-white hover:bg-wax transition"
-                    title="Retirer la photo"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
+                <div className="flex items-center gap-3 rounded-card border border-seve/25 bg-seve/5 p-2">
+                  <div className="relative shrink-0 rounded-lg overflow-hidden border border-encre/15 bg-brume/40">
+                    <img src={fileUrl} alt="Preuve photo du colis" className="h-16 w-20 object-cover block" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFileUrl('');
+                        setProofPhotoStats(null);
+                      }}
+                      className="absolute top-1 right-1 p-1 rounded-full bg-nuit/80 text-white hover:bg-wax transition"
+                      title="Retirer la photo"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                  <div className="min-w-0 text-[11px]">
+                    <p className="font-semibold text-seve">
+                      {proofPhotoStats?.compressed ? 'Photo optimisée et prête' : 'Photo prête à envoyer'}
+                    </p>
+                    {proofPhotoStats && (
+                      <p className="font-mono text-[10px] text-encre/75 mt-0.5">
+                        {formatCompressionSummary(proofPhotoStats)}
+                      </p>
+                    )}
+                  </div>
                 </div>
               )}
 

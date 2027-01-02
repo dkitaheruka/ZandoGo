@@ -54,10 +54,11 @@ export class PresenceController {
     return { ok: true };
   }
 
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @Get('users')
   getUsersPresence(@Query('ids') ids?: string) {
-    const idList = typeof ids === 'string'
-      ? ids.split(',').map((s) => s.trim()).filter(Boolean)
+    const idList = typeof ids === 'string' && ids.length <= 2500
+      ? ids.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 50)
       : [];
     return {
       users: this.presence.getUsersPresence(idList),

@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
 import { CurrentUser, AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { AdsService } from './ads.service';
 import { CreateCampaignDto } from './dto/create-campaign.dto';
@@ -39,19 +40,22 @@ export class AdsController {
   }
 
   /** Suivi public — appelé par le frontend à chaque affichage/clic d'une annonce */
+  @UseGuards(OptionalJwtAuthGuard)
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @Post('campaigns/:id/impressions')
   trackImpression(
     @Param('id') id: string,
-    @Query('viewerUserId') viewerUserId?: string,
+    @CurrentUser() user?: AuthenticatedUser | null,
     @Query('page') page?: string,
   ) {
-    return this.adsService.recordImpression(id, viewerUserId, page);
+    const safePage = typeof page === 'string' ? page.slice(0, 120) : undefined;
+    return this.adsService.recordImpression(id, user?.id, safePage);
   }
 
+  @UseGuards(OptionalJwtAuthGuard)
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @Post('campaigns/:id/clicks')
-  trackClick(@Param('id') id: string, @Query('viewerUserId') viewerUserId?: string) {
-    return this.adsService.recordClick(id, viewerUserId);
+  trackClick(@Param('id') id: string, @CurrentUser() user?: AuthenticatedUser | null) {
+    return this.adsService.recordClick(id, user?.id);
   }
 }

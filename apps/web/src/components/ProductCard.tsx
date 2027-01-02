@@ -189,6 +189,7 @@ export function ProductCard({ product }: { product: Product }) {
             onError={() => setFailedIdxMap((prev) => ({ ...prev, [safeIdx]: true }))}
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
             loading="lazy"
+            decoding="async"
           />
 
           {images.length > 1 && (
@@ -253,7 +254,7 @@ export function ProductCard({ product }: { product: Product }) {
           )}
 
           {/* Type, Sponsored & Audience Badges */}
-          <div className="absolute top-1.5 left-1.5 flex flex-wrap items-center gap-1 max-w-[75%]">
+          <div className="absolute top-1.5 left-1.5 flex flex-wrap items-center gap-1 max-w-[calc(100%-4.75rem)]">
             {product.isSponsored && (
               <span className="bg-safran text-nuit text-[9px] font-display font-extrabold px-1.5 py-0.5 rounded-full flex items-center gap-1 shadow-xs uppercase tracking-wide">
                 <Megaphone className="w-2.5 h-2.5 text-nuit" />

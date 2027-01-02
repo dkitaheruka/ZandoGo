@@ -6591,6 +6591,20 @@ export default defineConfig(async ({ command, mode }) => {
               },
             },
           },
+          {
+            urlPattern: ({ request }) => request.destination === 'image',
+            handler: 'StaleWhileRevalidate',
+            options: {
+              cacheName: 'zandogo-images-cache',
+              expiration: {
+                maxEntries: 120,
+                maxAgeSeconds: 60 * 60 * 24 * 7,
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
         ],
       },
       devOptions: {
@@ -6599,6 +6613,31 @@ export default defineConfig(async ({ command, mode }) => {
       },
     }),
   ],
+  build: {
+    target: 'es2020',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return;
+          if (id.includes('react-dom') || id.includes('react-router') || /\/react\//.test(id)) {
+            return 'vendor-react';
+          }
+          if (id.includes('lucide-react')) {
+            return 'vendor-icons';
+          }
+          if (id.includes('@stripe')) {
+            return 'vendor-stripe';
+          }
+          if (id.includes('socket.io-client')) {
+            return 'vendor-realtime';
+          }
+          if (id.includes('axios')) {
+            return 'vendor-http';
+          }
+        },
+      },
+    },
+  },
   server: {
     host: '0.0.0.0',
     port: 3000,

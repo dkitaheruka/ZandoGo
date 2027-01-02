@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { X, Scale, ShieldCheck, ArrowRight, Trash2, Star } from 'lucide-react';
 import { useStore } from '../lib/store-context';
@@ -6,11 +7,29 @@ export function CompareDrawer() {
   const { compareProducts, removeCompare, clearCompare, isCompareOpen, setCompareOpen, formatPrimaryPrice } =
     useStore();
 
+  useEffect(() => {
+    if (!isCompareOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCompareOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isCompareOpen, setCompareOpen]);
+
   if (!isCompareOpen || compareProducts.length === 0) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-nuit/75 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-card max-w-4xl w-full max-h-[90vh] overflow-y-auto border border-encre/10 shadow-2xl p-6">
+    <div
+      className="fixed inset-0 z-50 bg-nuit/75 backdrop-blur-xs flex items-center justify-center p-2.5 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:p-4"
+      onClick={() => setCompareOpen(false)}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Comparateur de produits"
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white rounded-card max-w-4xl w-full max-h-[88vh] overflow-y-auto border border-encre/10 shadow-2xl p-4 sm:p-6"
+      >
         <div className="flex items-center justify-between border-b border-encre/10 pb-4">
           <div className="flex items-center gap-2.5">
             <div className="h-8 w-8 rounded-card bg-nuit text-safran flex items-center justify-center">

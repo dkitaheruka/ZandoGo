@@ -24,17 +24,22 @@ import { api, isRealApiMode } from '../../lib/api';
 import {
   acceptAttribute,
   dataUrlToFile,
+  formatCompressionSummary,
+  formatFileSize,
+  getFormatLabel,
   readCompressedImageDataUrl,
   readFileAsDataUrl,
   readVideoDurationSeconds,
   uploadFile,
   validateFile,
+  type CompressedImageResult,
 } from '../../lib/upload';
 import type { Product, VendorStore } from '../../lib/types';
 
 interface EditableImage {
   url: string;
   altText: string;
+  stats?: CompressedImageResult;
 }
 
 interface StockMovement {
@@ -151,8 +156,8 @@ export function StoreProductsPage() {
         continue;
       }
       try {
-        const { dataUrl } = await readCompressedImageDataUrl(file);
-        added.push({ url: dataUrl, altText: '' });
+        const result = await readCompressedImageDataUrl(file);
+        added.push({ url: result.dataUrl, altText: '', stats: result });
       } catch (err: any) {
         setEditImageError(err?.message || 'Erreur lors du chargement de la photo.');
       }
@@ -767,7 +772,7 @@ export function StoreProductsPage() {
                   Modifier les photos, vidéo & fiche produit
                 </h2>
                 <p className="text-xs text-encre/60 mt-0.5">
-                  1 photo minimum · 3 photos maximum (compression auto 3G/4G) · Vidéo de présentation ≤ 10s.
+                  1 à 3 photos (optimisation auto WebP/JPEG ≤ 1 440 px) · Vidéo HD d’origine ≤ 10 s / 15 Mo.
                 </p>
               </div>
               <button type="button" onClick={closeEditModal} className="text-encre/40 hover:text-nuit">
@@ -862,6 +867,11 @@ export function StoreProductsPage() {
                         #{idx + 1}
                       </span>
                     </div>
+                    {img.stats && (
+                      <p className="text-[10px] font-mono text-seve bg-seve/10 border border-seve/20 rounded px-1.5 py-0.5 leading-snug">
+                        {formatCompressionSummary(img.stats)}
+                      </p>
+                    )}
                     <input
                       type="text"
                       value={img.altText}
@@ -916,6 +926,9 @@ export function StoreProductsPage() {
                     <Video className="w-3.5 h-3.5 text-safran" />
                     <span>Vidéo courte de présentation (optionnelle · max 10 secondes)</span>
                   </h3>
+                  <p className="text-[11px] text-encre/60 mt-0.5">
+                    MP4, WebM ou MOV · 15 Mo max. Qualité HD d’origine préservée (astuce : filmez en 720p pour un envoi rapide).
+                  </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-card border border-encre/20 bg-white hover:border-seve text-[11px] font-display font-semibold text-nuit transition">
@@ -959,12 +972,18 @@ export function StoreProductsPage() {
                   />
                   <div className="flex-1 space-y-1 text-xs">
                     <p className="font-display font-semibold text-nuit">
-                      Vidéo active ({editVideoDurationSec || 10}s max)
+                      Vidéo active ({editVideoDurationSec || 10}s / 10s max)
                     </p>
+                    {editVideoFile && (
+                      <p className="font-mono text-[10px] text-encre/70">
+                        {formatFileSize(editVideoFile.size)} / 15 Mo · {getFormatLabel(editVideoFile.type)} · qualité d’origine
+                      </p>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
                         setEditVideoUrl(undefined);
+                        setEditVideoFile(null);
                         setEditVideoDurationSec(undefined);
                         setRemoveEditVideo(true);
                       }}

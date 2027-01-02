@@ -23,7 +23,15 @@ import {
   Camera,
 } from 'lucide-react';
 import { api, isRealApiMode } from '../lib/api';
-import { acceptAttribute, dataUrlToFile, readCompressedImageDataUrl, uploadFile, validateFile } from '../lib/upload';
+import {
+  acceptAttribute,
+  dataUrlToFile,
+  formatCompressionSummary,
+  readCompressedImageDataUrl,
+  uploadFile,
+  validateFile,
+  type CompressedImageResult,
+} from '../lib/upload';
 import { computeDisplayedPaymentTotals } from '../lib/money';
 import { buildFallbackInvoiceFromOrder, downloadOfficialInvoicePdf } from '../lib/invoice-pdf';
 import { useStore } from '../lib/store-context';
@@ -123,7 +131,9 @@ export function OrdersListPage() {
   const [disputeReason, setDisputeReason] = useState('PRODUCT_NOT_RECEIVED');
   const [disputeSeverity, setDisputeSeverity] = useState<'MEDIUM' | 'HIGH'>('MEDIUM');
   const [disputeDescription, setDisputeDescription] = useState('');
-  const [disputeEvidenceImages, setDisputeEvidenceImages] = useState<{ name: string; dataUrl: string }[]>([]);
+  const [disputeEvidenceImages, setDisputeEvidenceImages] = useState<
+    { name: string; dataUrl: string; stats?: CompressedImageResult }[]
+  >([]);
   const [disputeUploadError, setDisputeUploadError] = useState<string | null>(null);
   const [disputeSending, setDisputeSending] = useState(false);
 
@@ -231,16 +241,16 @@ export function OrdersListPage() {
     e.target.value = '';
     if (files.length === 0) return;
 
-    const added: { name: string; dataUrl: string }[] = [];
+    const added: { name: string; dataUrl: string; stats: CompressedImageResult }[] = [];
     for (const file of files) {
-      const msg = validateFile(file, 'CHAT_IMAGE');
+      const msg = validateFile(file, 'DISPUTE_EVIDENCE');
       if (msg) {
         setDisputeUploadError(msg);
         continue;
       }
       try {
-        const { dataUrl } = await readCompressedImageDataUrl(file);
-        added.push({ name: file.name, dataUrl });
+        const result = await readCompressedImageDataUrl(file);
+        added.push({ name: file.name, dataUrl: result.dataUrl, stats: result });
       } catch (err: any) {
         setDisputeUploadError(err?.message || 'Erreur lors du chargement de la photo.');
       }
@@ -1023,7 +1033,7 @@ export function OrdersListPage() {
                       <input
                         type="file"
                         multiple
-                        accept={acceptAttribute('CHAT_IMAGE')}
+                        accept={acceptAttribute('DISPUTE_EVIDENCE')}
                         onChange={handleDisputePhotoSelect}
                         className="sr-only"
                       />
@@ -1042,23 +1052,37 @@ export function OrdersListPage() {
                   </div>
                 )}
               </div>
+              <p className="text-[11px] text-encre/55">
+                JPEG, PNG ou WebP · max 5 Mo/photo. Optimisation automatique WebP/JPEG avant envoi.
+              </p>
 
               {disputeUploadError && <p className="text-[11px] text-wax">{disputeUploadError}</p>}
 
               {disputeEvidenceImages.length > 0 && (
-                <div className="flex flex-wrap gap-2">
+                <div className="space-y-2">
                   {disputeEvidenceImages.map((img, idx) => (
-                    <div key={`${idx}-${img.name}`} className="relative rounded-lg overflow-hidden border border-encre/15">
-                      <img src={img.dataUrl} alt={img.name} className="h-16 w-16 object-cover block" />
+                    <div
+                      key={`${idx}-${img.name}`}
+                      className="flex items-center gap-2.5 rounded-lg border border-seve/20 bg-seve/5 p-1.5"
+                    >
+                      <img src={img.dataUrl} alt={img.name} className="h-12 w-12 rounded object-cover shrink-0" />
+                      <div className="min-w-0 flex-1 text-[11px]">
+                        <p className="truncate font-semibold text-nuit">{img.name}</p>
+                        {img.stats && (
+                          <p className="font-mono text-[10px] text-seve">
+                            {formatCompressionSummary(img.stats)}
+                          </p>
+                        )}
+                      </div>
                       <button
                         type="button"
                         onClick={() =>
                           setDisputeEvidenceImages((prev) => prev.filter((_, i) => i !== idx))
                         }
-                        className="absolute top-0.5 right-0.5 p-0.5 rounded-full bg-nuit/80 text-white hover:bg-wax"
+                        className="p-1 rounded-full bg-nuit/10 text-encre/70 hover:bg-wax hover:text-white shrink-0"
                         title="Retirer cette photo"
                       >
-                        <X className="w-3 h-3" />
+                        <X className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   ))}

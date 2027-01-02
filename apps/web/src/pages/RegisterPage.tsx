@@ -5,12 +5,13 @@ import { ShieldCheck } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth-context';
 import { PasswordInput } from '../components/PasswordInput';
+import { safeRedirectPath } from '../lib/safe-redirect';
 
 export function RegisterPage() {
   const { register, loginWithGoogle, refreshUser } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const redirectTarget = searchParams.get('redirect') || '/';
+  const redirectTarget = safeRedirectPath(searchParams.get('redirect'));
   const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim();
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');

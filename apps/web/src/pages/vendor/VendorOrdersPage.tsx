@@ -20,7 +20,14 @@ import { VendorLayout } from '../../components/vendor/VendorLayout';
 import { VendorDeliveryConfigCard } from '../../components/vendor/VendorDeliveryConfigCard';
 import { PaymentOperatorStrip, detectOperatorFromPhone, OPERATOR_META } from '../../components/PaymentOperatorLogos';
 import { api, isRealApiMode } from '../../lib/api';
-import { acceptAttribute, readCompressedImageDataUrl, uploadFile, validateFile } from '../../lib/upload';
+import {
+  acceptAttribute,
+  compressImageFileWithStats,
+  formatCompressionSummary,
+  uploadFile,
+  validateFile,
+  type CompressedImageResult,
+} from '../../lib/upload';
 import type { StoreDeliveryConfig, VendorStore, WalletSummary } from '../../lib/types';
 
 interface VendorOrderRow {
@@ -823,6 +830,8 @@ function VendorSelfDeliveryPanel({
   const [otp, setOtp] = useState('');
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState('');
+  const [photoStats, setPhotoStats] = useState<CompressedImageResult | null>(null);
+  const [optimizingPhoto, setOptimizingPhoto] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -977,32 +986,71 @@ function VendorSelfDeliveryPanel({
                   className="min-h-10 w-full rounded-card border border-encre/15 px-3 text-sm text-nuit"
                 />
               ) : (
-                <input
-                  type="file"
-                  accept={acceptAttribute('CHAT_IMAGE')}
-                  onChange={async (e) => {
-                    const file = e.target.files?.[0];
-                    if (!file) return;
-                    const err = validateFile(file, 'CHAT_IMAGE');
-                    if (err) {
-                      setError(err);
-                      return;
-                    }
-                    setPhotoFile(file);
-                    const { dataUrl } = await readCompressedImageDataUrl(file);
-                    setPhotoPreview(dataUrl);
-                    setError(null);
-                  }}
-                  className="block w-full text-xs text-encre/70"
-                />
+                <div className="space-y-2">
+                  <input
+                    type="file"
+                    accept={acceptAttribute('DELIVERY_PROOF')}
+                    disabled={optimizingPhoto || busy}
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      const err = validateFile(file, 'DELIVERY_PROOF');
+                      if (err) {
+                        setError(err);
+                        return;
+                      }
+                      setOptimizingPhoto(true);
+                      setError(null);
+                      try {
+                        const result = await compressImageFileWithStats(file);
+                        setPhotoFile(result.file);
+                        setPhotoPreview(result.stats.dataUrl);
+                        setPhotoStats(result.stats);
+                      } catch {
+                        setPhotoFile(file);
+                        setPhotoStats(null);
+                        setError("Impossible d'optimiser cette photo. Essayez une autre image.");
+                      } finally {
+                        setOptimizingPhoto(false);
+                      }
+                    }}
+                    className="block w-full text-xs text-encre/70"
+                  />
+                  <p className="text-[11px] text-encre/55">
+                    JPEG, PNG ou WebP · max 5 Mo. Optimisation automatique WebP/JPEG avant envoi.
+                  </p>
+                  {optimizingPhoto && (
+                    <p className="text-[11px] font-medium text-seve">Optimisation de la photo en cours…</p>
+                  )}
+                  {photoPreview && (
+                    <div className="flex items-center gap-2.5 rounded-card border border-seve/25 bg-seve/5 p-2">
+                      <img
+                        src={photoPreview}
+                        alt="Aperçu de la preuve de remise"
+                        className="h-12 w-12 rounded-lg object-cover border border-encre/10 shrink-0"
+                      />
+                      <div className="min-w-0 text-[11px]">
+                        <p className="font-semibold text-seve">
+                          {photoStats?.compressed ? 'Photo optimisée et prête' : 'Photo prête à envoyer'}
+                        </p>
+                        {photoStats && (
+                          <p className="text-encre/70 font-mono text-[10px]">
+                            {formatCompressionSummary(photoStats)}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || optimizingPhoto}
                 onClick={completeSelfDelivery}
                 className="min-h-10 w-full rounded-card bg-seve px-4 text-xs font-bold text-white hover:bg-seve/90 disabled:opacity-50"
               >
-                {busy ? 'Validation…' : 'Confirmer la livraison'}
+                {busy ? 'Validation…' : optimizingPhoto ? 'Optimisation…' : 'Confirmer la livraison'}
               </button>
             </div>
           )}

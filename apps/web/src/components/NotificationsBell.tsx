@@ -78,7 +78,7 @@ export function NotificationsBell({ variant = 'header' }: { variant?: 'header' |
           className={
             isMobileNav
               ? 'fixed inset-x-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-50 max-h-[65vh] overflow-y-auto rounded-card border border-encre/10 bg-white shadow-2xl sm:left-auto sm:right-3 sm:w-80'
-              : 'absolute right-0 mt-2 w-80 max-h-[28rem] overflow-y-auto bg-white rounded-card border border-encre/10 shadow-lg z-30'
+              : 'absolute -right-11 sm:right-0 mt-2 w-[min(20rem,calc(100vw-1.5rem))] sm:w-80 max-h-[min(28rem,70vh)] overflow-y-auto bg-white rounded-card border border-encre/10 shadow-xl sm:shadow-lg z-50'
           }
         >
           <div className="flex items-center justify-between px-3 py-2 border-b border-encre/10 bg-brume/50">

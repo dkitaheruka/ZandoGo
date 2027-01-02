@@ -33,6 +33,7 @@ import { useStore } from '../lib/store-context';
 import { OnlineBadge } from '../components/OnlineBadge';
 import { PaymentOperatorStrip } from '../components/PaymentOperatorLogos';
 import { ShareActions } from '../components/ShareActions';
+import { applySeoTags } from '../components/SeoManager';
 import { shouldHideCartButton } from '../lib/product-rules';
 import type { Product, ProductReview } from '../lib/types';
 
@@ -141,6 +142,57 @@ export function ProductDetailPage() {
       .then(({ data }) => setReviews(data || []))
       .catch(() => {});
   }, [id, user?.id]);
+
+  useEffect(() => {
+    if (!product) return;
+    const shortDesc = (product.description || product.title).replace(/\s+/g, ' ').trim().slice(0, 155);
+    const primaryImg = product.images?.[0]?.url;
+    applySeoTags({
+      title: `${product.title} — ZandoGo`,
+      description: shortDesc,
+      image: primaryImg,
+    });
+
+    const scriptId = 'zg-product-jsonld';
+    let scriptEl = document.getElementById(scriptId) as HTMLScriptElement | null;
+    if (!scriptEl) {
+      scriptEl = document.createElement('script');
+      scriptEl.id = scriptId;
+      scriptEl.type = 'application/ld+json';
+      document.head.appendChild(scriptEl);
+    }
+    const inStock = product.productType !== 'PHYSICAL' || (product.stockQty ?? 1) > 0;
+    scriptEl.textContent = JSON.stringify({
+      '@context': 'https://schema.org',
+      '@type': 'Product',
+      name: product.title,
+      description: shortDesc,
+      ...(primaryImg ? { image: [new URL(primaryImg, window.location.origin).href] } : {}),
+      offers: {
+        '@type': 'Offer',
+        price: String(Number(product.basePriceUsd).toFixed(2)),
+        priceCurrency: 'USD',
+        availability: inStock ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+        seller: {
+          '@type': 'Organization',
+          name: product.store.storeName,
+        },
+      },
+      ...(product.rating && product.reviewCount
+        ? {
+            aggregateRating: {
+              '@type': 'AggregateRating',
+              ratingValue: String(Number(product.rating).toFixed(1)),
+              reviewCount: String(product.reviewCount),
+            },
+          }
+        : {}),
+    });
+
+    return () => {
+      document.getElementById(scriptId)?.remove();
+    };
+  }, [product]);
 
   async function savePriceAlert(event: FormEvent) {
     event.preventDefault();

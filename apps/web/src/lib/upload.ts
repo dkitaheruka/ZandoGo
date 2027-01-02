@@ -86,25 +86,96 @@ export function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
+export interface CompressImageOptions {
+  maxDimension?: number;
+  quality?: number;
+  /** Tente WebP en premier (souvent 25 à 35 % plus léger sur mobile) avant de comparer avec JPEG. */
+  preferWebP?: boolean;
+  /** Ne ré-encode pas les images déjà plus légères que ce seuil (octets). */
+  skipBelowBytes?: number;
+}
+
+export interface CompressedImageResult {
+  dataUrl: string;
+  compressed: boolean;
+  originalBytes: number;
+  compressedBytes: number;
+  savedPercent: number;
+  mimeType: string;
+  formatLabel: string;
+}
+
+/** Formate un poids en octets en texte clair (ex: 210 Ko, 3,4 Mo). */
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 Ko';
+  if (bytes < 1024 * 1024) {
+    const kb = Math.max(1, Math.round(bytes / 1024));
+    return `${kb} Ko`;
+  }
+  const mb = bytes / (1024 * 1024);
+  return `${mb.toFixed(1).replace('.', ',')} Mo`;
+}
+
+export function getFormatLabel(mimeType: string): string {
+  const mime = mimeType.toLowerCase();
+  if (mime === 'image/webp') return 'WebP';
+  if (mime === 'image/jpeg' || mime === 'image/jpg') return 'JPEG';
+  if (mime === 'image/png') return 'PNG';
+  if (mime === 'application/pdf') return 'PDF';
+  if (mime === 'video/mp4') return 'MP4';
+  if (mime === 'video/webm') return 'WebM';
+  if (mime === 'video/quicktime') return 'MOV';
+  return mime.split('/')[1]?.toUpperCase() || 'Fichier';
+}
+
+/** Résumé lisible par tous de l'optimisation appliquée à une image. */
+export function formatCompressionSummary(stats: CompressedImageResult): string {
+  if (stats.compressed && stats.savedPercent > 0) {
+    return `${formatFileSize(stats.originalBytes)} → ${formatFileSize(stats.compressedBytes)} (−${stats.savedPercent} % · ${stats.formatLabel})`;
+  }
+  return `Qualité d'origine conservée (${formatFileSize(stats.originalBytes)} · ${stats.formatLabel})`;
+}
+
+function estimateDataUrlBytes(dataUrl: string): number {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx === -1) return 0;
+  const base64 = dataUrl.slice(commaIdx + 1);
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((base64.length * 3) / 4) - padding);
+}
+
 /**
- * Optimise automatiquement une photo issue de la galerie ou de la caméra
- * (redimensionnement max 1440 px et compression JPEG 0.82) pour économiser
- * la bande passante mobile en RDC tout en gardant une image nette.
+ * Optimise automatiquement une photo issue de la galerie ou de la caméra :
+ * redimensionnement max 1440 px et choix automatique du format le plus léger (WebP ou JPEG).
+ * Garantie : si le fichier ré-encodé n'est pas plus léger, l'original est conservé tel quel.
  */
 export async function readCompressedImageDataUrl(
   file: File,
-  options?: { maxDimension?: number; quality?: number },
-): Promise<{ dataUrl: string; compressed: boolean }> {
+  options?: CompressImageOptions,
+): Promise<CompressedImageResult> {
   const maxDimension = options?.maxDimension ?? 1440;
   const quality = options?.quality ?? 0.82;
+  const preferWebP = options?.preferWebP ?? true;
+  const skipBelowBytes = options?.skipBelowBytes ?? 150 * 1024;
+  const originalFormat = getFormatLabel(file.type);
+
+  const fallbackOriginal = async (): Promise<CompressedImageResult> => ({
+    dataUrl: await readFileAsDataUrl(file),
+    compressed: false,
+    originalBytes: file.size,
+    compressedBytes: file.size,
+    savedPercent: 0,
+    mimeType: file.type,
+    formatLabel: originalFormat,
+  });
 
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-    return { dataUrl: await readFileAsDataUrl(file), compressed: false };
+    return fallbackOriginal();
   }
 
   // Petite image déjà légère : inutile de ré-encoder
-  if (file.size <= 180 * 1024) {
-    return { dataUrl: await readFileAsDataUrl(file), compressed: false };
+  if (file.size <= skipBelowBytes) {
+    return fallbackOriginal();
   }
 
   return new Promise((resolve, reject) => {
@@ -125,51 +196,119 @@ export async function readCompressedImageDataUrl(
         const ctx = canvas.getContext('2d');
         if (!ctx) {
           URL.revokeObjectURL(objectUrl);
-          readFileAsDataUrl(file).then((dataUrl) => resolve({ dataUrl, compressed: false }), reject);
+          fallbackOriginal().then(resolve, reject);
           return;
         }
 
-        // Fond blanc pour les PNG transparents ré-encodés en JPEG léger
+        // 1) Essai WebP (préserve la transparence des PNG et compresse mieux sur mobile)
+        let bestDataUrl: string | null = null;
+        let bestBytes = Number.POSITIVE_INFINITY;
+        let bestMime = '';
+
+        if (preferWebP) {
+          ctx.clearRect(0, 0, targetW, targetH);
+          ctx.drawImage(img, 0, 0, targetW, targetH);
+          const webpUrl = canvas.toDataURL('image/webp', quality);
+          if (webpUrl.startsWith('data:image/webp;base64,')) {
+            const webpBytes = estimateDataUrlBytes(webpUrl);
+            if (webpBytes > 0 && webpBytes < bestBytes) {
+              bestDataUrl = webpUrl;
+              bestBytes = webpBytes;
+              bestMime = 'image/webp';
+            }
+          }
+        }
+
+        // 2) Essai JPEG (fond blanc si PNG transparent) — gardé si plus léger ou si WebP indisponible/interdit
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, targetW, targetH);
         ctx.drawImage(img, 0, 0, targetW, targetH);
+        const jpegUrl = canvas.toDataURL('image/jpeg', quality);
+        if (jpegUrl.startsWith('data:image/jpeg;base64,')) {
+          const jpegBytes = estimateDataUrlBytes(jpegUrl);
+          if (jpegBytes > 0 && jpegBytes < bestBytes) {
+            bestDataUrl = jpegUrl;
+            bestBytes = jpegBytes;
+            bestMime = 'image/jpeg';
+          }
+        }
 
-        const encoded = canvas.toDataURL('image/jpeg', quality);
         URL.revokeObjectURL(objectUrl);
 
-        if (encoded.startsWith('data:image/jpeg;base64,')) {
-          resolve({ dataUrl: encoded, compressed: true });
-        } else {
-          readFileAsDataUrl(file).then((dataUrl) => resolve({ dataUrl, compressed: false }), reject);
+        // Garantie « jamais plus lourd » : si le gain est nul, on conserve l'original
+        if (!bestDataUrl || bestBytes >= file.size) {
+          fallbackOriginal().then(resolve, reject);
+          return;
         }
+
+        const savedPercent = Math.max(0, Math.round(((file.size - bestBytes) / file.size) * 100));
+        resolve({
+          dataUrl: bestDataUrl,
+          compressed: true,
+          originalBytes: file.size,
+          compressedBytes: bestBytes,
+          savedPercent,
+          mimeType: bestMime,
+          formatLabel: getFormatLabel(bestMime),
+        });
       } catch {
         URL.revokeObjectURL(objectUrl);
-        readFileAsDataUrl(file).then((dataUrl) => resolve({ dataUrl, compressed: false }), reject);
+        fallbackOriginal().then(resolve, reject);
       }
     };
 
     img.onerror = () => {
       URL.revokeObjectURL(objectUrl);
-      readFileAsDataUrl(file).then((dataUrl) => resolve({ dataUrl, compressed: false }), reject);
+      fallbackOriginal().then(resolve, reject);
     };
 
     img.src = objectUrl;
   });
 }
 
-export async function compressImageFile(file: File): Promise<File> {
+/** Compresse une image en une seule passe et renvoie le fichier optimisé + ses statistiques. */
+export async function compressImageFileWithStats(
+  file: File,
+  options?: CompressImageOptions,
+): Promise<{ file: File; stats: CompressedImageResult }> {
+  const stats = await readCompressedImageDataUrl(file, options);
+  if (!stats.compressed) {
+    return { file, stats };
+  }
   try {
-    const { dataUrl, compressed } = await readCompressedImageDataUrl(file);
-    if (!compressed) return file;
-    const base64 = dataUrl.split(',')[1];
-    if (!base64) return file;
+    const base64 = stats.dataUrl.split(',')[1];
+    if (!base64) return { file, stats: { ...stats, compressed: false, compressedBytes: file.size, savedPercent: 0 } };
     const binary = atob(base64);
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i += 1) {
       bytes[i] = binary.charCodeAt(i);
     }
+    const ext = stats.mimeType === 'image/webp' ? 'webp' : 'jpg';
     const baseName = file.name.replace(/\.[^.]+$/, '') || 'photo';
-    return new File([bytes], `${baseName}.jpg`, { type: 'image/jpeg' });
+    const optimizedFile = new File([bytes], `${baseName}.${ext}`, { type: stats.mimeType });
+    return {
+      file: optimizedFile,
+      stats: { ...stats, compressedBytes: optimizedFile.size },
+    };
+  } catch {
+    return {
+      file,
+      stats: {
+        ...stats,
+        compressed: false,
+        compressedBytes: file.size,
+        savedPercent: 0,
+        mimeType: file.type,
+        formatLabel: getFormatLabel(file.type),
+      },
+    };
+  }
+}
+
+export async function compressImageFile(file: File, options?: CompressImageOptions): Promise<File> {
+  try {
+    const { file: optimized } = await compressImageFileWithStats(file, options);
+    return optimized;
   } catch {
     return file;
   }
@@ -253,7 +392,7 @@ export async function uploadFile(file: File, purpose: UploadPurpose): Promise<st
     } catch (err: any) {
       const status = err?.response?.status;
       if (status === 429) throw new UploadError("Trop d'envois en peu de temps. Patientez une minute.");
-      if (status === 413) throw new UploadError('Le fichier dépasse la limite de 5 Mo.');
+      if (status === 413) throw new UploadError(`Le fichier dépasse la limite de ${ACCEPTED[purpose].maxLabel}.`);
       throw new UploadError("Impossible d'enregistrer le document sur cet ordinateur.");
     }
   }

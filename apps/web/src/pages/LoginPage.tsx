@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-do
 import { GoogleLogin, GoogleOAuthProvider } from '@react-oauth/google';
 import { useAuth } from '../lib/auth-context';
 import { PasswordInput } from '../components/PasswordInput';
+import { safeRedirectPath } from '../lib/safe-redirect';
 
 export function LoginPage() {
   const { login, loginWithGoogle } = useAuth();
@@ -15,10 +16,10 @@ export function LoginPage() {
   const [loading, setLoading] = useState(false);
   const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim();
 
-  const redirectTarget =
+  const redirectTarget = safeRedirectPath(
     searchParams.get('redirect') ||
-    (location.state as { from?: { pathname?: string } } | null)?.from?.pathname ||
-    '/';
+      (location.state as { from?: { pathname?: string; search?: string } } | null)?.from?.pathname,
+  );
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
