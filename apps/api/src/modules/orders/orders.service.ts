@@ -2,7 +2,10 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
+  OnModuleDestroy,
+  OnModuleInit,
 } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { PaymentMethodCode, RoleName } from '@prisma/client';
@@ -18,6 +21,15 @@ import { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { CheckoutDto } from './dto/checkout.dto';
 import { UpdateSubOrderStatusDto } from './dto/update-suborder-status.dto';
 import { buildOfficialInvoicePayload, OfficialInvoicePayload } from './invoice.helpers';
+import {
+  extractLatestReminderDates,
+  extractLatestReminderPreferences,
+  formatReminderDelayLabel,
+  isOrderEligibleForPaymentReminder,
+  PAYMENT_REMINDER_AUDIT_ACTION,
+  PAYMENT_REMINDER_INTERVAL_MS,
+  PAYMENT_REMINDER_NOTIFICATION_TYPE,
+} from './payment-reminder.helper';
 import {
   getStoreDeliveryConfigKey,
   parseStoreDeliveryConfig,
@@ -54,8 +66,16 @@ function generateOrderNumber(): string {
   return `CMD-${stamp}-${random}`;
 }
 
+const PAYMENT_REMINDER_SWEEP_MS = 60 * 60 * 1000; // Vérification horaire
+const PAYMENT_REMINDER_STARTUP_DELAY_MS = 30 * 1000;
+
 @Injectable()
-export class OrdersService {
+export class OrdersService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(OrdersService.name);
+  private reminderStartupTimer?: ReturnType<typeof setTimeout>;
+  private reminderIntervalTimer?: ReturnType<typeof setInterval>;
+  private reminderSweepRunning = false;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
@@ -64,6 +84,38 @@ export class OrdersService {
     private readonly chat: ChatService,
     private readonly notifications: NotificationsGateway,
   ) {}
+
+  onModuleInit() {
+    if (process.env.NODE_ENV === 'test') return;
+    this.reminderStartupTimer = setTimeout(() => {
+      void this.processPendingPaymentReminders();
+    }, PAYMENT_REMINDER_STARTUP_DELAY_MS);
+    this.reminderStartupTimer.unref?.();
+
+    this.reminderIntervalTimer = setInterval(() => {
+      void this.processPendingPaymentReminders();
+    }, PAYMENT_REMINDER_SWEEP_MS);
+    this.reminderIntervalTimer.unref?.();
+  }
+
+  onModuleDestroy() {
+    if (this.reminderStartupTimer) clearTimeout(this.reminderStartupTimer);
+    if (this.reminderIntervalTimer) clearInterval(this.reminderIntervalTimer);
+  }
+
+  private async getPaymentReminderDisabledMap(orderIds: string[]): Promise<Map<string, boolean>> {
+    if (orderIds.length === 0) return new Map();
+    const logs = await this.prisma.auditLog.findMany({
+      where: {
+        entityType: 'Order',
+        entityId: { in: orderIds },
+        action: PAYMENT_REMINDER_AUDIT_ACTION,
+      },
+      orderBy: { createdAt: 'desc' },
+      select: { entityId: true, afterState: true, createdAt: true },
+    });
+    return extractLatestReminderPreferences(logs);
+  }
 
   private isOrderPaid(order: {
     status: string;
@@ -479,6 +531,8 @@ export class OrdersService {
       orderBy: { createdAt: 'desc' },
     });
 
+    const reminderDisabledMap = await this.getPaymentReminderDisabledMap(orders.map((o) => o.id));
+
     return orders.map((order) => {
       const deliveredAt =
         order.subOrders.find((so) => so.delivery?.deliveredAt)?.delivery?.deliveredAt ??
@@ -495,6 +549,7 @@ export class OrdersService {
       const formatted = this.formatOrderSummary(order);
       return {
         ...formatted,
+        paymentReminderDisabled: reminderDisabledMap.get(order.id) ?? false,
         disputeEligibility,
         subOrders: formatted.subOrders.map(withoutCommission),
       };
@@ -565,11 +620,19 @@ export class OrdersService {
     });
 
     const formatted = this.formatOrderSummary(order);
+    const reminderDisabledMap =
+      isAdmin || isCustomer ? await this.getPaymentReminderDisabledMap([order.id]) : new Map<string, boolean>();
+    const paymentReminderDisabled = reminderDisabledMap.get(order.id) ?? false;
 
-    if (isAdmin) return { ...formatted, disputeEligibility };
+    if (isAdmin) return { ...formatted, paymentReminderDisabled, disputeEligibility };
 
     if (isCustomer) {
-      return { ...formatted, disputeEligibility, subOrders: formatted.subOrders.map(withoutCommission) };
+      return {
+        ...formatted,
+        paymentReminderDisabled,
+        disputeEligibility,
+        subOrders: formatted.subOrders.map(withoutCommission),
+      };
     }
 
     const myStoreIds = new Set(
@@ -981,5 +1044,169 @@ export class OrdersService {
       maxAgeHours: safeHours,
       cancelledOrderNumbers,
     };
+  }
+
+  /**
+   * Permet uniquement au client propriétaire de désactiver (ou réactiver)
+   * les rappels hebdomadaires de paiement pour cette unique commande.
+   */
+  async setPaymentReminderPreference(
+    user: AuthenticatedUser,
+    orderId: string,
+    disabled: boolean,
+  ) {
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      select: { id: true, orderNumber: true, customerId: true, status: true },
+    });
+    if (!order) throw new NotFoundException('Commande introuvable');
+    if (order.customerId !== user.id) {
+      throw new ForbiddenException('Vous ne pouvez modifier que les rappels de vos propres commandes.');
+    }
+
+    await this.audit.log({
+      actorUserId: user.id,
+      action: PAYMENT_REMINDER_AUDIT_ACTION,
+      entityType: 'Order',
+      entityId: order.id,
+      afterState: {
+        disabled: Boolean(disabled),
+        orderNumber: order.orderNumber,
+        updatedAt: new Date().toISOString(),
+      },
+    });
+
+    return {
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      paymentReminderDisabled: Boolean(disabled),
+    };
+  }
+
+  /**
+   * Envoie une notification de rappel aux clients ayant une commande impayée
+   * depuis au moins 7 jours (puis chaque semaine), jusqu'au paiement ou à la
+   * désactivation explicite du rappel pour cette unique commande.
+   */
+  async processPendingPaymentReminders(now = new Date()) {
+    if (this.reminderSweepRunning) {
+      return { checked: 0, sent: 0, skipped: true };
+    }
+    this.reminderSweepRunning = true;
+
+    try {
+      const cutoff = new Date(now.getTime() - PAYMENT_REMINDER_INTERVAL_MS);
+      const pendingOrders = await this.prisma.order.findMany({
+        where: {
+          status: 'PENDING_PAYMENT',
+          paidAt: null,
+          createdAt: { lte: cutoff },
+          paymentTransactions: { none: { status: 'SUCCESS' } },
+        },
+        select: {
+          id: true,
+          orderNumber: true,
+          customerId: true,
+          status: true,
+          paidAt: true,
+          total: true,
+          chargedTotal: true,
+          currency: true,
+          createdAt: true,
+        },
+        orderBy: { createdAt: 'asc' },
+        take: 200,
+      });
+
+      if (pendingOrders.length === 0) {
+        return { checked: 0, sent: 0, skipped: false };
+      }
+
+      const orderIds = pendingOrders.map((o) => o.id);
+      const customerIds = Array.from(new Set(pendingOrders.map((o) => o.customerId)));
+
+      const [disabledMap, recentNotifications] = await Promise.all([
+        this.getPaymentReminderDisabledMap(orderIds),
+        this.prisma.notification.findMany({
+          where: {
+            userId: { in: customerIds },
+            type: PAYMENT_REMINDER_NOTIFICATION_TYPE,
+            createdAt: { gt: cutoff },
+          },
+          select: { data: true, createdAt: true },
+        }),
+      ]);
+
+      const lastSentMap = extractLatestReminderDates(recentNotifications);
+      let sent = 0;
+
+      for (const order of pendingOrders) {
+        const eligible = isOrderEligibleForPaymentReminder({
+          status: order.status,
+          paidAt: order.paidAt,
+          hasSuccessfulPayment: false,
+          createdAt: order.createdAt,
+          reminderDisabled: disabledMap.get(order.id) ?? false,
+          lastReminderSentAt: lastSentMap.get(order.id) ?? null,
+          now,
+        });
+        if (!eligible) continue;
+
+        // Double vérification ciblée en base contre les envois concurrents (multi-instances)
+        const alreadySentRecently = await this.prisma.notification.findFirst({
+          where: {
+            userId: order.customerId,
+            type: PAYMENT_REMINDER_NOTIFICATION_TYPE,
+            createdAt: { gt: cutoff },
+            data: { path: ['orderId'], equals: order.id },
+          },
+          select: { id: true },
+        });
+        if (alreadySentRecently) continue;
+
+        const latestPref = await this.prisma.auditLog.findFirst({
+          where: {
+            entityType: 'Order',
+            entityId: order.id,
+            action: PAYMENT_REMINDER_AUDIT_ACTION,
+          },
+          orderBy: { createdAt: 'desc' },
+          select: { afterState: true },
+        });
+        if ((latestPref?.afterState as { disabled?: unknown } | null)?.disabled === true) continue;
+
+        const rawAmount = Number(order.chargedTotal ?? order.total ?? 0);
+        const amountLabel =
+          order.currency === 'CDF'
+            ? `${Math.round(rawAmount).toLocaleString('fr-FR')} FC`
+            : `$${rawAmount.toFixed(2)}`;
+        const delayLabel = formatReminderDelayLabel(order.createdAt, now);
+
+        await this.notifications.notifyUser({
+          userId: order.customerId,
+          type: PAYMENT_REMINDER_NOTIFICATION_TYPE,
+          title: `Rappel de paiement · ${order.orderNumber}`,
+          body: `Votre commande ${order.orderNumber} (${amountLabel}) est en attente de paiement depuis ${delayLabel}. Payez-la dans Mes commandes ou désactivez ce rappel uniquement pour cette commande.`,
+          data: {
+            orderId: order.id,
+            orderNumber: order.orderNumber,
+            route: '/orders',
+          },
+          skipAiRewrite: true,
+          recipientRole: 'CLIENT',
+        });
+        sent += 1;
+      }
+
+      if (sent > 0) {
+        this.logger.log(`Rappels de paiement hebdomadaires envoyés : ${sent}/${pendingOrders.length}`);
+      }
+      return { checked: pendingOrders.length, sent, skipped: false };
+    } catch (err) {
+      this.logger.warn(`Échec de l'envoi des rappels de paiement : ${String(err)}`);
+      return { checked: 0, sent: 0, skipped: false };
+    } finally {
+      this.reminderSweepRunning = false;
+    }
   }
 }

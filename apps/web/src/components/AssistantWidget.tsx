@@ -26,6 +26,19 @@ interface ChatMessage {
   content: string;
 }
 
+const DEFAULT_ASSISTANT_ERROR =
+  "L'assistant est momentanément indisponible. Réessayez dans quelques instants.";
+
+function toPublicAssistantError(raw: unknown): string {
+  if (typeof raw !== 'string') return DEFAULT_ASSISTANT_ERROR;
+  const trimmed = raw.trim();
+  if (!trimmed) return DEFAULT_ASSISTANT_ERROR;
+  if (/ollama|qwen|gemini|llama|mistral|deepseek|mod[èe]le|cl[ée]\s+(cloud|api|du service)|secrets|serveur|ordinateur|api.?key|configuration ia/i.test(trimmed)) {
+    return DEFAULT_ASSISTANT_ERROR;
+  }
+  return trimmed;
+}
+
 export function AssistantWidget() {
   const location = useLocation();
   const { user } = useAuth();
@@ -171,10 +184,7 @@ export function AssistantWidget() {
       ]);
       refreshStatus();
     } catch (err: any) {
-      const msg =
-        err?.response?.data?.message ||
-        "L'assistant est momentanément indisponible. Réessayez dans quelques instants.";
-      setError(msg);
+      setError(toPublicAssistantError(err?.response?.data?.message));
     } finally {
       setSending(false);
     }
@@ -187,8 +197,8 @@ export function AssistantWidget() {
 
   return (
     <>
-      {/* Floating icon-only launcher button */}
-      {!open && (
+      {/* Floating icon-only launcher button (hidden on /chat to keep the composer unobstructed) */}
+      {!open && !location.pathname.startsWith('/chat') && (
         <button
           type="button"
           onClick={() => setOpen(true)}
@@ -206,7 +216,7 @@ export function AssistantWidget() {
         <div
           className="fixed inset-x-2 top-[calc(4.5rem+env(safe-area-inset-top))] bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-50 flex min-h-0 flex-col overflow-hidden rounded-card border border-encre/15 bg-white text-encre shadow-2xl sm:left-auto sm:right-4 sm:w-[400px] lg:bottom-5 lg:right-5 lg:top-auto lg:max-h-[82vh]"
           role="dialog"
-          aria-label="Assistant IA Hybride ZandoGo"
+          aria-label="Assistant IA ZandoGo"
           aria-modal="true"
         >
           {/* Header */}

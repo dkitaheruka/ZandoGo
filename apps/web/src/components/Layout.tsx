@@ -87,6 +87,7 @@ export function Layout({ children }: { children: ReactNode }) {
   }
 
   const isConsoleRoute = location.pathname.startsWith('/admin') || location.pathname.startsWith('/vendor');
+  const isChatRoute = location.pathname.startsWith('/chat');
 
   // Keyboard shortcut Cmd/Ctrl+K to focus search
   useEffect(() => {
@@ -187,9 +188,13 @@ export function Layout({ children }: { children: ReactNode }) {
     }`;
 
   return (
-    <div className="min-h-screen flex flex-col overflow-x-clip bg-brume text-encre antialiased font-sans">
+    <div
+      className={`flex flex-col overflow-x-clip bg-brume text-encre antialiased font-sans ${
+        isChatRoute ? 'h-dvh overflow-hidden' : 'min-h-screen'
+      }`}
+    >
       {/* Sticky Top Chrome: Utility Bar (Langue + Taux USD-CDF) + Main Header */}
-      <div ref={stickyChromeRef} className="sticky top-0 z-30 shadow-xs">
+      <div ref={stickyChromeRef} className={`${isChatRoute ? 'shrink-0' : 'sticky top-0'} z-30 shadow-xs`}>
         {/* Top Utility Bar — always visible & fixed on mobile, tablet and desktop */}
         <div className="bg-nuit text-brume/90 text-[11px] font-sans border-b border-white/10 pt-[env(safe-area-inset-top)]">
           <div className="mx-auto max-w-7xl px-2.5 sm:px-6 h-8 flex items-center justify-between gap-2 sm:gap-3">
@@ -496,42 +501,47 @@ export function Layout({ children }: { children: ReactNode }) {
           </div>
         </div>
 
-        <form
-          onSubmit={handleSearchSubmit}
-          role="search"
-          className="sm:hidden mx-3 mb-2 flex items-center overflow-hidden rounded-xl border border-encre/15 bg-brume shadow-xs focus-within:border-seve focus-within:ring-1 focus-within:ring-seve"
-        >
-          <Search className="ml-2.5 h-4 w-4 shrink-0 text-seve" aria-hidden="true" />
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Rechercher un produit ou une boutique"
-            aria-label="Rechercher un produit ou une boutique"
-            className="min-w-0 flex-1 bg-transparent px-2 py-2 text-sm text-encre placeholder:text-encre/45 outline-none"
-          />
-          <button
-            type="submit"
-            className="mr-1 inline-flex min-h-8 items-center justify-center rounded-lg bg-seve px-2.5 text-xs font-semibold text-white transition hover:bg-seve/90"
+        {!isChatRoute && (
+          <form
+            onSubmit={handleSearchSubmit}
+            role="search"
+            className="sm:hidden mx-3 mb-2 flex items-center overflow-hidden rounded-xl border border-encre/15 bg-brume shadow-xs focus-within:border-seve focus-within:ring-1 focus-within:ring-seve"
           >
-            Chercher
-          </button>
-        </form>
+            <Search className="ml-2.5 h-4 w-4 shrink-0 text-seve" aria-hidden="true" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Rechercher un produit ou une boutique"
+              aria-label="Rechercher un produit ou une boutique"
+              className="min-w-0 flex-1 bg-transparent px-2 py-2 text-sm text-encre placeholder:text-encre/45 outline-none"
+            />
+            <button
+              type="submit"
+              className="mr-1 inline-flex min-h-8 items-center justify-center rounded-lg bg-seve px-2.5 text-xs font-semibold text-white transition hover:bg-seve/90"
+            >
+              Chercher
+            </button>
+          </form>
+        )}
 
-        <nav aria-label="Explorer ZandoGo" className="border-t border-encre/5 bg-white/85 lg:hidden">
-          <div className="mx-auto flex h-9 max-w-7xl items-center gap-1.5 overflow-x-auto px-3 text-[11px] [scrollbar-width:none]">
-            <Link to="/" aria-current={navActive.catalog ? 'page' : undefined} className={mobilePillClass(navActive.catalog)}>Catalogue</Link>
-            <Link to="/stores" aria-current={navActive.stores ? 'page' : undefined} className={mobilePillClass(navActive.stores)}><Store className={`h-3.5 w-3.5 ${navActive.stores ? 'text-white' : 'text-seve'}`} />Boutiques</Link>
-            <Link to="/stores?agencies=1" aria-current={navActive.agencies ? 'page' : undefined} className={mobilePillClass(navActive.agencies)}><Truck className={`h-3.5 w-3.5 ${navActive.agencies ? 'text-white' : 'text-seve'}`} />Agences</Link>
-            <Link to="/products?type=DIGITAL" aria-current={navActive.digital ? 'page' : undefined} className={mobilePillClass(navActive.digital)}>Livres & PDF</Link>
-            <Link to="/products?type=SERVICE" aria-current={navActive.service ? 'page' : undefined} className={mobilePillClass(navActive.service)}>Services</Link>
-            <Link to="/vendor/new" aria-current={navActive.vendor ? 'page' : undefined} className={mobilePillClass(navActive.vendor)}>Vendre</Link>
-            <Link to="/support" aria-current={navActive.support ? 'page' : undefined} className={mobilePillClass(navActive.support)}>Aide</Link>
-          </div>
-        </nav>
+        {!isChatRoute && (
+          <nav aria-label="Explorer ZandoGo" className="border-t border-encre/5 bg-white/85 lg:hidden">
+            <div className="mx-auto flex h-9 max-w-7xl items-center gap-1.5 overflow-x-auto px-3 text-[11px] [scrollbar-width:none]">
+              <Link to="/" aria-current={navActive.catalog ? 'page' : undefined} className={mobilePillClass(navActive.catalog)}>Catalogue</Link>
+              <Link to="/stores" aria-current={navActive.stores ? 'page' : undefined} className={mobilePillClass(navActive.stores)}><Store className={`h-3.5 w-3.5 ${navActive.stores ? 'text-white' : 'text-seve'}`} />Boutiques</Link>
+              <Link to="/stores?agencies=1" aria-current={navActive.agencies ? 'page' : undefined} className={mobilePillClass(navActive.agencies)}><Truck className={`h-3.5 w-3.5 ${navActive.agencies ? 'text-white' : 'text-seve'}`} />Agences</Link>
+              <Link to="/products?type=DIGITAL" aria-current={navActive.digital ? 'page' : undefined} className={mobilePillClass(navActive.digital)}>Livres & PDF</Link>
+              <Link to="/products?type=SERVICE" aria-current={navActive.service ? 'page' : undefined} className={mobilePillClass(navActive.service)}>Services</Link>
+              <Link to="/vendor/new" aria-current={navActive.vendor ? 'page' : undefined} className={mobilePillClass(navActive.vendor)}>Vendre</Link>
+              <Link to="/support" aria-current={navActive.support ? 'page' : undefined} className={mobilePillClass(navActive.support)}>Aide</Link>
+            </div>
+          </nav>
+        )}
 
         {/* Secondary Category Navigation Strip */}
-        <div className="hidden lg:block border-t border-encre/5 bg-white/70">
+        {!isChatRoute && (
+          <div className="hidden lg:block border-t border-encre/5 bg-white/70">
           <div className="mx-auto max-w-7xl px-6 h-9 flex items-center gap-4 text-xs font-medium text-encre/70">
             <Link to="/" aria-current={navActive.catalog ? 'page' : undefined} className={desktopNavClass(navActive.catalog)}>
               <Layers className="w-3.5 h-3.5 text-seve" />
@@ -563,11 +573,18 @@ export function Layout({ children }: { children: ReactNode }) {
             </Link>
           </div>
         </div>
+        )}
         </header>
       </div>
 
       {/* Main Content Area */}
-      <main className="flex-1 pb-[calc(4rem+env(safe-area-inset-bottom))] lg:pb-0">{children}</main>
+      <main
+        className={`flex-1 pb-[calc(4rem+env(safe-area-inset-bottom))] lg:pb-0 ${
+          isChatRoute ? 'flex min-h-0 flex-col overflow-hidden' : ''
+        }`}
+      >
+        {children}
+      </main>
 
       <nav
         aria-label="Navigation principale mobile"
@@ -642,8 +659,9 @@ export function Layout({ children }: { children: ReactNode }) {
       <CartDrawer />
       <CompareDrawer />
 
-      {/* Footer */}
-      <footer className="border-t border-white/15 bg-nuit text-brume/80 mt-0 pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-0">
+      {/* Footer (hidden on /chat to keep full viewport for messaging) */}
+      {!isChatRoute && (
+        <footer className="border-t border-white/15 bg-nuit text-brume/80 mt-0 pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-0">
         <div className="mx-auto max-w-7xl px-3 sm:px-6 py-5 sm:py-6 grid grid-cols-2 md:grid-cols-4 gap-4 sm:gap-5 text-xs">
           <div>
             <div className="flex items-center gap-2 mb-3">
@@ -723,7 +741,8 @@ export function Layout({ children }: { children: ReactNode }) {
             </span>
           </div>
         </div>
-      </footer>
+        </footer>
+      )}
     </div>
   );
 }

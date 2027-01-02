@@ -121,6 +121,46 @@ export class ChatService {
     return fallbackUser.id;
   }
 
+  private formatMessage<T extends { metadata?: unknown; location?: unknown; deliveryProposal?: unknown }>(
+    msg: T,
+  ): T {
+    const meta =
+      msg.metadata && typeof msg.metadata === 'object'
+        ? (msg.metadata as Record<string, any>)
+        : null;
+    if (!meta) return msg;
+
+    const patch: Record<string, unknown> = {};
+    if (meta.kind === 'LOCATION' && typeof meta.googleMapsUrl === 'string' && !msg.location) {
+      try {
+        const parsed = new URL(meta.googleMapsUrl.trim());
+        const allowedHosts = new Set(['google.com', 'www.google.com', 'maps.google.com', 'maps.app.goo.gl', 'goo.gl']);
+        if (parsed.protocol === 'https:' && allowedHosts.has(parsed.hostname)) {
+          patch.location = {
+            lat: Number(meta.lat) || 0,
+            lng: Number(meta.lng) || 0,
+            label: typeof meta.label === 'string' && meta.label.trim() ? meta.label.trim() : 'Position partagée',
+            googleMapsUrl: parsed.href,
+            ...(typeof meta.distanceKm === 'number' && Number.isFinite(meta.distanceKm)
+              ? { distanceKm: meta.distanceKm }
+              : {}),
+          };
+        }
+      } catch {
+        // Ignore malformed legacy URL metadata
+      }
+    }
+
+    if (meta.kind === 'DELIVERY_OFFER' && typeof meta.feeUsd === 'number' && !msg.deliveryProposal) {
+      patch.deliveryProposal = {
+        action: meta.action,
+        feeUsd: meta.feeUsd,
+      };
+    }
+
+    return Object.keys(patch).length > 0 ? { ...msg, ...patch } : msg;
+  }
+
   private formatConversation<T extends { metadata?: unknown; messages?: any[]; participants?: { userId: string }[] }>(
     conv: T,
     userId?: string,
@@ -129,7 +169,7 @@ export class ChatService {
       conv.metadata && typeof conv.metadata === 'object'
         ? (conv.metadata as Record<string, any>)
         : {};
-    const messages = conv.messages || [];
+    const messages = (conv.messages || []).map((m) => this.formatMessage(m));
     const unreadCount = userId
       ? messages.filter((m) => m.senderId !== userId && !m.readAt).length
       : 0;
@@ -141,6 +181,7 @@ export class ChatService {
     return {
       ...meta,
       ...conv,
+      ...(conv.messages ? { messages } : {}),
       unreadCount,
       ...(otherUserId
         ? {
@@ -314,7 +355,7 @@ export class ChatService {
       });
     }
 
-    return { location, distanceKm, message };
+    return { location, distanceKm, message: this.formatMessage(message) };
   }
 
   async sendDeliveryOffer(
@@ -463,7 +504,7 @@ export class ChatService {
     return {
       order: saved.order,
       deliveryNegotiation,
-      message: saved.message,
+      message: this.formatMessage(saved.message),
     };
   }
 
@@ -482,7 +523,7 @@ export class ChatService {
       orderBy: { sentAt: 'asc' },
       take: 200,
     });
-    return Promise.all(rows.map((m) => this.hydrateAttachmentUrl(m)));
+    return Promise.all(rows.map(async (m) => this.formatMessage(await this.hydrateAttachmentUrl(m))));
   }
 
   async sendMessage(

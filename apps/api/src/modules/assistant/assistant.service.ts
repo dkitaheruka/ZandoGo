@@ -305,15 +305,17 @@ export class AssistantService {
       this.logger.warn(`Erreur Gemini API: ${err?.message || err}`);
       if (err?.status === 403 || err?.status === 400) {
         throw new ServiceUnavailableException(
-          'La clé du service IA en ligne est invalide ou non autorisée. Vérifiez Settings > Secrets.',
+          "L'assistant est momentanément indisponible. Réessayez dans quelques instants.",
         );
       }
       if (err?.status === 429) {
         throw new ServiceUnavailableException(
-          'Quota du modèle IA en ligne momentanément atteint. Réessayez dans un instant.',
+          "L'assistant reçoit beaucoup de demandes. Réessayez dans un instant.",
         );
       }
-      throw new BadGatewayException("Erreur lors de la communication avec l'assistant IA en ligne.");
+      throw new BadGatewayException(
+        "L'assistant est momentanément indisponible. Réessayez dans quelques instants.",
+      );
     }
   }
 
@@ -963,7 +965,9 @@ export class AssistantService {
       } catch (err: any) {
         if (err instanceof BadGatewayException) throw err;
         this.logger.warn(`Traduction Gemini échouée: ${err?.message || err}`);
-        throw new BadGatewayException("Erreur lors de la traduction avec le modèle IA en ligne.");
+        throw new BadGatewayException(
+          'La traduction est momentanément indisponible. Réessayez dans quelques instants.',
+        );
       }
     }
 
@@ -1400,7 +1404,7 @@ export class AssistantService {
     const status = await this.getStatus(dto.preferredModel);
     if (!status.available || !status.activeModel) {
       throw new ServiceUnavailableException(
-        "L'assistant IA est momentanément indisponible. Vérifiez la configuration IA (Gemini ou Ollama).",
+        "L'assistant de rédaction est momentanément indisponible. Réessayez dans quelques instants.",
       );
     }
 
@@ -1471,15 +1475,15 @@ export class AssistantService {
         this.logger.warn(`Interactions API broadcast-draft échouée: ${err?.message || err}`);
         if (err?.status === 403 || err?.status === 400) {
           throw new ServiceUnavailableException(
-            'La clé du service IA en ligne est invalide ou non autorisée. Vérifiez Settings > Secrets.',
+            "L'assistant de rédaction est momentanément indisponible. Réessayez dans quelques instants.",
           );
         }
         if (err?.status === 429) {
           throw new ServiceUnavailableException(
-            'Quota du modèle IA en ligne momentanément atteint. Réessayez dans un instant.',
+            "L'assistant reçoit beaucoup de demandes. Réessayez dans un instant.",
           );
         }
-        throw new BadGatewayException("Impossible de générer les variantes IA pour le moment.");
+        throw new BadGatewayException("Impossible de générer les variantes pour le moment.");
       }
     }
 
@@ -1491,7 +1495,7 @@ export class AssistantService {
     );
     const jsonMatch = localOut.reply.match(/\{[\s\S]*\}/);
     if (!jsonMatch) {
-      throw new BadGatewayException("Le modèle local n'a pas renvoyé un JSON valide pour les variantes.");
+      throw new BadGatewayException('Impossible de préparer les variantes pour le moment. Réessayez.');
     }
     try {
       const parsed = JSON.parse(jsonMatch[0]) as {
@@ -1506,7 +1510,7 @@ export class AssistantService {
         .filter((v) => v.title && v.body)
         .slice(0, count);
       if (!variants.length) {
-        throw new BadGatewayException("Aucune variante générée par le modèle local.");
+        throw new BadGatewayException("Aucune variante n'a pu être générée. Réessayez avec un autre sujet.");
       }
       return { variants, engine: localOut.engine, model: localOut.model };
     } catch (err) {

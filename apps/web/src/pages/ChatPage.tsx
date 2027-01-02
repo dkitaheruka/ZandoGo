@@ -17,8 +17,13 @@ import {
   Languages,
   ImagePlus,
   Camera,
+  CheckCheck,
+  ChevronDown,
+  ChevronUp,
+  Search,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { safeGoogleMapsUrl } from '../lib/notification-alerts';
 import {
   acceptAttribute,
   compressImageFileWithStats,
@@ -81,6 +86,164 @@ function parseGoogleMapsShare(raw: string): { url: string; coords: { lat: number
   }
 }
 
+interface ResolvedMessageLocation {
+  lat?: number;
+  lng?: number;
+  label: string;
+  googleMapsUrl: string;
+  distanceKm?: number;
+}
+
+const URL_IN_TEXT_REGEX = /(https?:\/\/[^\s<>"{}|\\^`[\]]+)/gi;
+
+function extractGoogleMapsUrlFromText(text?: string | null): string | null {
+  if (!text) return null;
+  const matches = text.match(URL_IN_TEXT_REGEX);
+  if (!matches) return null;
+  for (const candidate of matches) {
+    const cleaned = candidate.replace(/[.,);:!?]+$/, '');
+    const safe = safeGoogleMapsUrl(cleaned);
+    if (safe) return safe;
+  }
+  return null;
+}
+
+function resolveMessageLocation(m: ChatMessage): ResolvedMessageLocation | null {
+  if (m.location) {
+    const safe = safeGoogleMapsUrl(m.location.googleMapsUrl);
+    if (safe) {
+      return {
+        lat: Number.isFinite(m.location.lat) ? m.location.lat : undefined,
+        lng: Number.isFinite(m.location.lng) ? m.location.lng : undefined,
+        label: m.location.label || 'Position partagée',
+        googleMapsUrl: safe,
+        distanceKm: m.location.distanceKm,
+      };
+    }
+  }
+  const meta = (m as { metadata?: Record<string, any> | null }).metadata;
+  if (meta && meta.kind === 'LOCATION') {
+    const safe = safeGoogleMapsUrl(meta.googleMapsUrl);
+    if (safe) {
+      return {
+        lat: typeof meta.lat === 'number' && Number.isFinite(meta.lat) ? meta.lat : undefined,
+        lng: typeof meta.lng === 'number' && Number.isFinite(meta.lng) ? meta.lng : undefined,
+        label: typeof meta.label === 'string' && meta.label.trim() ? meta.label.trim() : 'Position partagée',
+        googleMapsUrl: safe,
+        distanceKm: typeof meta.distanceKm === 'number' && Number.isFinite(meta.distanceKm) ? meta.distanceKm : undefined,
+      };
+    }
+  }
+  const extractedUrl = extractGoogleMapsUrlFromText(m.content);
+  if (extractedUrl) {
+    const coords = extractGoogleMapsCoords(extractedUrl);
+    return {
+      lat: coords?.lat,
+      lng: coords?.lng,
+      label: 'Position Google Maps partagée',
+      googleMapsUrl: extractedUrl,
+    };
+  }
+  return null;
+}
+
+function stripLocationUrlFromText(text: string, url: string, hasStructuredLabel: boolean): string {
+  const withoutUrl = text
+    .split(url)
+    .join('')
+    .replace(/\s*[—–-]\s*$/, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  // Si la carte affiche déjà le libellé structuré, on masque le préfixe redondant
+  if (hasStructuredLabel && /^Position Google Maps partag[ée]e\s*:?/i.test(withoutUrl)) {
+    return '';
+  }
+  return withoutUrl;
+}
+
+function renderTextWithLinks(text: string, mine: boolean) {
+  const parts = text.split(URL_IN_TEXT_REGEX);
+  return parts.map((part, idx) => {
+    if (!/^https?:\/\//i.test(part)) return part;
+    const trailing = part.match(/[.,);:!?]+$/)?.[0] ?? '';
+    const rawUrl = trailing ? part.slice(0, -trailing.length) : part;
+    let safeHref: string | null = null;
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        safeHref = parsed.href;
+      }
+    } catch {
+      safeHref = null;
+    }
+    if (!safeHref) return part;
+    return (
+      <span key={`${idx}-${rawUrl.slice(0, 12)}`}>
+        <a
+          href={safeHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={`underline font-semibold break-all [overflow-wrap:anywhere] ${
+            mine ? 'text-safran hover:text-white' : 'text-seve hover:text-nuit'
+          }`}
+        >
+          {rawUrl}
+        </a>
+        {trailing}
+      </span>
+    );
+  });
+}
+
+function getConversationInitials(name?: string | null): string {
+  const clean = (name || 'ZG').trim();
+  if (!clean) return 'ZG';
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
+
+function formatMessageTime(iso?: string): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+}
+
+function formatConversationTimestamp(iso?: string): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const now = new Date();
+  const sameDay = date.toDateString() === now.toDateString();
+  if (sameDay) return formatMessageTime(iso);
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (date.toDateString() === yesterday.toDateString()) return 'Hier';
+  return date.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' });
+}
+
+function formatMessageDayLabel(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const now = new Date();
+  if (date.toDateString() === now.toDateString()) return "Aujourd'hui";
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (date.toDateString() === yesterday.toDateString()) return 'Hier';
+  return date.toLocaleDateString('fr-FR', {
+    day: 'numeric',
+    month: 'long',
+    year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric',
+  });
+}
+
+function formatDayKey(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return 'unknown';
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
 export function ChatPage() {
   const { user } = useAuth();
   const { formatPrimaryPrice } = useStore();
@@ -118,6 +281,10 @@ export function ChatPage() {
   } | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
+  const [loadingConversations, setLoadingConversations] = useState(true);
+  const [langSettingsOpen, setLangSettingsOpen] = useState(false);
+  const [negotiationExpanded, setNegotiationExpanded] = useState(false);
+  const [convSearch, setConvSearch] = useState('');
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const chatPhotoInputRef = useRef<HTMLInputElement>(null);
@@ -149,10 +316,12 @@ export function ChatPage() {
         if (data && data.length > 0) {
           setConversations(data);
           const requested = requestedId && data.find((c) => c.id === requestedId);
-          setActiveId((prev) => (requested ? requested.id : prev || data[0].id));
+          const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 768;
+          setActiveId((prev) => (requested ? requested.id : prev || (isDesktop ? data[0].id : null)));
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setLoadingConversations(false));
   }
 
   useEffect(() => {
@@ -160,6 +329,7 @@ export function ChatPage() {
   }, [requestedId]);
 
   useEffect(() => {
+    setNegotiationExpanded(false);
     const activeConv = conversations.find((c) => c.id === activeId);
     if (activeConv) {
       setMessages(activeConv.messages || []);
@@ -464,694 +634,999 @@ export function ChatPage() {
           (activeConv?.storeId && n.storeId === activeConv.storeId)),
     );
 
-  const initials = (activeConv?.storeName || 'ZG')
-    .split(' ')
-    .slice(0, 2)
-    .map((w) => w[0])
-    .join('')
-    .toUpperCase();
+  const initials = getConversationInitials(activeConv?.storeName);
+  const safeClientLocationUrl = activeConv?.clientLocation?.googleMapsUrl
+    ? safeGoogleMapsUrl(activeConv.clientLocation.googleMapsUrl)
+    : null;
+  const normalizedConvSearch = convSearch.trim().toLowerCase();
+  const visibleConversations = normalizedConvSearch
+    ? conversations.filter((c) => {
+        const haystack = [
+          c.storeName,
+          c.city,
+          c.productTitle,
+          c.type === 'CUSTOMER_DELIVERY' ? 'livreur livraison' : 'vendeur',
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return haystack.includes(normalizedConvSearch);
+      })
+    : conversations;
 
   return (
-    <div className="mx-auto max-w-6xl px-3 py-2.5 sm:px-6 sm:py-4">
-      {/* Title */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-encre/10 pb-5">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold text-seve uppercase tracking-wider">
-            <span className="px-3 py-0.5 rounded-full bg-seve/10 border border-seve/25 text-seve flex items-center gap-1.5 font-bold text-[10px]">
-              <MessageSquare className="w-3.5 h-3.5 text-seve" />
-              <span>Messagerie Directe & Négociations</span>
-            </span>
-          </div>
-          <h1 className="mt-2 font-display text-2xl lg:text-3xl font-extrabold text-nuit tracking-tight">
-            Échanges Vendeurs & Livreurs
-          </h1>
-          <p className="mt-1 text-xs text-encre/60">
-            Discutez le prix du produit ou négociez le tarif avec votre livreur avant de payer en envoyant votre localisation Google Maps.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 text-xs font-mono bg-nuit text-brume px-3.5 py-2 rounded-card border border-white/10 shadow-xs">
-          <ShieldCheck className="w-3.5 h-3.5 text-safran" />
-          <span className="text-safran font-semibold">Paiement & Séquestre Actif</span>
-        </div>
-      </div>
-
-      {acceptingNotice && (
-        <div className="mt-4 p-3.5 rounded-card bg-seve/10 border border-seve/30 text-xs font-medium text-seve flex items-center gap-2">
-          <Check className="w-4 h-4 text-seve shrink-0" />
-          <span>{acceptingNotice}</span>
-        </div>
-      )}
-
-      {/* Main Chat & Negotiation Box */}
-      <div className="mt-4 grid h-[calc(100dvh-18rem)] min-h-[32rem] max-h-[44rem] grid-cols-1 overflow-hidden rounded-card border border-encre/10 bg-white shadow-sm md:mt-6 md:h-[42rem] md:min-h-0 md:grid-cols-[310px_1fr]">
-        {/* Left: Conversations list */}
-        <div className={`${activeConv ? 'hidden' : 'flex'} min-h-0 flex-col border-r border-encre/10 bg-brume/50 md:flex`}>
-          <div className="p-3.5 border-b border-encre/10 text-xs font-display font-bold text-nuit uppercase tracking-wider flex items-center justify-between">
-            <span>Conversations ({conversations.length})</span>
-            <span className="text-[10px] font-mono text-seve font-semibold bg-seve/10 px-2 py-0.5 rounded border border-seve/25">
-              RDC
+    <div className="flex h-full min-h-0 w-full flex-1 overflow-hidden bg-white">
+      {/* Left: Conversations Sidebar */}
+      <aside
+        aria-label="Liste des conversations"
+        className={`${
+          activeConv ? 'hidden' : 'flex'
+        } min-h-0 w-full shrink-0 flex-col bg-white md:flex md:w-[310px] md:border-r md:border-encre/10 lg:w-[340px]`}
+      >
+        <div className="shrink-0 space-y-2 border-b border-encre/10 px-3.5 py-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-baseline gap-2 min-w-0">
+              <h1 className="font-display text-base font-extrabold tracking-tight text-nuit">
+                Messages
+              </h1>
+              <span className="text-xs font-medium text-encre/45 tabular-nums">
+                {conversations.length}
+              </span>
+            </div>
+            <span
+              className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-seve"
+              title="Paiement protégé sous séquestre ZandoGo"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>Séquestre</span>
             </span>
           </div>
 
-          <div className="flex-1 overflow-y-auto divide-y divide-encre/5">
-            {conversations.length === 0 ? (
-              <div className="p-6 text-xs text-encre/50 text-center">Aucune conversation active.</div>
-            ) : (
-              conversations.map((c) => {
-                const active = c.id === activeId;
-                const lastMsg = c.messages[c.messages.length - 1];
-                const isDelivery = c.type === 'CUSTOMER_DELIVERY';
-                return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => setActiveId(c.id)}
-                    className={`w-full text-left p-4 transition ${
-                      active ? 'bg-nuit text-brume border-l-4 border-seve shadow-xs' : 'hover:bg-encre/5 text-encre'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2 mb-1">
-                      <span className={`font-display font-bold text-xs truncate ${active ? 'text-brume' : 'text-nuit'}`}>
-                        {c.storeName || 'Boutique Partenaire'}
-                      </span>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <OnlineBadge
-                          compact
-                          dark={active}
-                          isOnline={getUserPresence(c.otherUserId)?.isOnline ?? c.otherUserOnline}
-                          lastSeenAt={getUserPresence(c.otherUserId)?.lastSeenAt ?? c.otherUserLastSeenAt}
-                        />
-                        <span className={`text-[10px] font-mono ${active ? 'text-safran' : 'text-encre/40'}`}>
-                          {lastMsg
-                            ? new Date(lastMsg.createdAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
-                            : ''}
-                        </span>
-                      </div>
-                    </div>
-                    <p className={`text-xs line-clamp-2 leading-relaxed ${active ? 'text-brume/75' : 'text-encre/60'}`}>
-                      {lastMsg
-                        ? lastMsg.attachmentUrl
-                          ? lastMsg.content
-                            ? `📷 ${lastMsg.content}`
-                            : '📷 Photo partagée'
-                          : lastMsg.content
-                        : 'Nouvelle conversation'}
-                    </p>
-                    <div className="mt-2 flex items-center gap-2">
-                      <span
-                        className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                          active
-                            ? 'bg-safran/20 text-safran border border-safran/35'
-                            : 'bg-seve/10 text-seve border border-seve/25'
-                        }`}
-                      >
-                        {isDelivery ? <Truck className="w-3 h-3" /> : <Handshake className="w-3 h-3" />}
-                        <span>{isDelivery ? 'Livreur · Tarif & Maps' : 'Devis & Prix'}</span>
-                      </span>
-                      {c.city && (
-                        <span className={`text-[10px] font-sans truncate ${active ? 'text-brume/60' : 'text-encre/50'}`}>
-                          · {c.city}
-                        </span>
-                      )}
-                    </div>
-                  </button>
-                );
-              })
-            )}
-          </div>
-        </div>
-
-        {/* Right: Active Chat Workspace */}
-        <div className={`${activeConv ? 'flex' : 'hidden'} min-h-0 flex-col bg-white md:flex`}>
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-encre/10 bg-white px-3 py-2 sm:px-6 sm:py-3">
-            <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-              <button type="button" onClick={() => setActiveId(null)} className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg px-1.5 text-[11px] font-semibold text-seve hover:bg-seve/10 md:hidden" aria-label="Retour aux conversations">
-                <ArrowLeft className="h-4 w-4" /><span>Chats</span>
-              </button>
-              <div className="h-9 w-9 rounded-card bg-nuit text-safran font-display font-bold text-xs flex items-center justify-center shrink-0 border border-white/10">
-                {initials}
-              </div>
-              <div>
-                <p className="font-display font-bold text-xs text-nuit">
-                  {activeConv?.storeName || 'Boutique Partenaire'}
-                </p>
-                <div className="flex items-center gap-2 text-[10px] text-encre/65 font-sans mt-0.5">
-                  <OnlineBadge
-                    compact
-                    isOnline={activeIsOnline}
-                    lastSeenAt={activeLastSeenAt}
-                  />
-                  <span>·</span>
-                  <span>
-                    {activeConv?.type === 'CUSTOMER_DELIVERY'
-                      ? `Coursier certifié · ${activeConv.distanceKm ? `${activeConv.distanceKm} km` : 'GPS prêt'}`
-                      : 'Vendeur Vérifié RDC'}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {activeConv ? (
-              <button
-                type="button"
-                onClick={() => { setMapsError(null); setMapsModalOpen(true); }}
-                className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-card border border-seve/30 bg-seve/10 px-2 py-1.5 text-[10px] font-display font-bold text-seve transition hover:bg-seve/20 sm:gap-1.5 sm:px-3 sm:text-xs"
-              >
-                <MapPin className="w-3.5 h-3.5" />
-                <span>Partager position / trajet</span>
-              </button>
-            ) : (
-              <span className="text-[10px] font-mono text-encre/40 uppercase">#{activeId || 'CONV'}</span>
-            )}
-          </div>
-
-          {/* Product Anchor Banner */}
-          {activeConv && (
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-encre/10 bg-brume/50 px-3 py-2 text-xs sm:gap-4 sm:px-6 sm:py-2.5">
-              <div className="flex items-center gap-3 min-w-0">
-                <img
-                  src={activeConv.productImage || '/src/assets/images/marketplace_parcel_default_1794567970796.jpg'}
-                  alt={activeConv.productTitle || 'Produit lié'}
-                  className="w-10 h-10 rounded-lg object-cover border border-encre/10 shrink-0"
-                />
-                <div className="truncate">
-                  <span className="text-[10px] uppercase font-display font-bold text-seve tracking-wider block">
-                    Objet de la discussion :
-                  </span>
-                  <span className="font-bold text-nuit truncate block text-xs">
-                    {activeConv.productTitle || 'Demande commerciale ZandoGo'}
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-3 shrink-0">
-                {activeConv.productPriceUsd && (
-                  <div className="text-right">
-                    <span className="text-[10px] text-encre/50 font-mono block">Tarif affiché</span>
-                    <span className="font-display font-bold text-nuit tabular-nums">
-                      {formatPrimaryPrice(activeConv.productPriceUsd)}
-                    </span>
-                  </div>
-                )}
-                <Link
-                  to={activeConv.productId ? `/products/${activeConv.productId}` : '/products'}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-seve hover:text-seve/80 bg-seve/10 px-2.5 py-1.5 rounded-card border border-seve/25 transition"
-                >
-                  <span>Fiche</span>
-                  <ExternalLink className="w-3 h-3" />
-                </Link>
-              </div>
-            </div>
-          )}
-
-          {/* Delivery Fee Negotiation Card (BEFORE PAYMENT) */}
-          {activeConv?.type === 'CUSTOMER_DELIVERY' && activeConv.deliveryNegotiation && (
-            <div className="m-4 p-4 rounded-card bg-nuit text-brume border border-white/10 shrink-0 shadow-lg space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-safran/20 text-safran border border-safran/35 flex items-center gap-1">
-                    <Handshake className="w-3 h-3" />
-                    <span>
-                      {activeConv.deliveryNegotiation.status === 'AGREED'
-                        ? 'Tarif livraison convenu ✓'
-                        : activeConv.deliveryNegotiation.status === 'COUNTERED'
-                        ? 'Contre-proposition du livreur'
-                        : 'Discussion tarif livraison (avant paiement)'}
-                    </span>
-                  </span>
-                  {activeConv.distanceKm && (
-                    <span className="text-[11px] font-mono text-brume/70">
-                      Distance estimée : {activeConv.distanceKm} km à vol d’oiseau
-                    </span>
-                  )}
-                </div>
-
-                {activeConv.clientLocation && (
-                    <a
-                      href={activeConv.clientLocation.googleMapsUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-safran hover:underline"
-                    >
-                      <MapPin className="w-3 h-3" />
-                      <span>Voir le point de livraison ↗</span>
-                    </a>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-3 text-xs pt-1 border-t border-white/10">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-brume/70">Proposer / ajuster :</span>
-                    <div className="relative w-24">
-                      <span className="absolute left-2.5 top-1.5 font-mono text-safran font-bold">$</span>
-                      <input
-                        type="number"
-                        step="0.5"
-                        min="1"
-                        value={deliveryOfferInput}
-                        onChange={(e) => setDeliveryOfferInput(e.target.value)}
-                        className="w-full pl-6 pr-2 py-1 rounded-lg bg-white/10 border border-white/20 text-xs font-display font-bold text-brume outline-none focus:border-safran"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      disabled={deliveryBusy}
-                      onClick={() => handleDeliveryOffer('PROPOSE')}
-                      className="px-3 py-1.5 rounded-lg bg-safran text-nuit font-display font-bold text-xs hover:bg-safran/90 transition"
-                    >
-                    Proposer
-                  </button>
-                  {activeConv.deliveryNegotiation.status !== 'AGREED' && (
-                    <button
-                      type="button"
-                      disabled={deliveryBusy}
-                      onClick={() => handleDeliveryOffer('ACCEPT')}
-                      className="px-3 py-1.5 rounded-lg bg-seve text-brume font-display font-bold text-xs hover:bg-seve/90 transition"
-                    >
-                      Valider ce tarif
-                    </button>
-                  )}
-                </div>
-
-                <Link
-                  to="/orders"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-white text-nuit font-display font-bold text-xs hover:bg-brume transition"
-                >
-                  <span>Payer la commande</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </Link>
-              </div>
-            </div>
-          )}
-
-          {/* Negotiation Card if tied to vendor conversation */}
-          {activeNegotiation && activeConv?.type === 'CUSTOMER_VENDOR' && (
-            <div className="m-4 p-4 rounded-card bg-nuit text-brume border border-white/10 shrink-0 shadow-lg">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2">
-                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-sans font-bold bg-seve/20 text-seve border border-seve/30 flex items-center gap-1">
-                      <Check className="w-3 h-3 text-seve" />
-                      <span>
-                        {activeNegotiation.status === 'ACCEPTED_BY_VENDOR'
-                          ? 'Accord Validé par le Fournisseur'
-                          : activeNegotiation.status === 'CONVERTED_TO_ORDER'
-                          ? 'Transféré au panier'
-                          : 'Proposition envoyée au vendeur'}
-                      </span>
-                    </span>
-                  </div>
-
-                  <div className="grid sm:grid-cols-2 gap-3 pt-1 text-xs">
-                    <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
-                      <span className="text-[10px] text-brume/60 font-sans block uppercase">1. Prix Article</span>
-                      <p className="text-brume mt-0.5 font-display">
-                        <strong className="text-safran text-sm tabular-nums">
-                          ${activeNegotiation.agreedPriceUsd || activeNegotiation.requestedPriceUsd}
-                        </strong>{' '}
-                        / unité × {activeNegotiation.requestedQty} pcs
-                      </p>
-                    </div>
-
-                    <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
-                      <span className="text-[10px] text-brume/60 font-sans block uppercase">2. Transport</span>
-                      <p className="text-brume mt-0.5 flex items-center gap-1 font-display">
-                        <Truck className="w-3.5 h-3.5 text-seve shrink-0" />
-                        <span className="truncate">{activeNegotiation.transportMode || 'Coursier Express'}</span>
-                      </p>
-                      <span className="text-[10px] text-seve font-mono font-semibold block mt-0.5">
-                        ${activeNegotiation.agreedDeliveryFeeUsd ?? activeNegotiation.requestedDeliveryFeeUsd ?? 3.5} (
-                        {activeNegotiation.destinationCity || 'Goma (Nord-Kivu)'})
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex flex-col sm:items-end justify-between gap-2 shrink-0">
-                  <div className="text-left sm:text-right">
-                    <span className="text-[10px] text-brume/60 font-sans block">Total convenu</span>
-                    <span className="text-lg font-display font-extrabold text-safran tabular-nums">
-                      $
-                      {(
-                        (activeNegotiation.agreedPriceUsd || activeNegotiation.requestedPriceUsd) *
-                          activeNegotiation.requestedQty +
-                        (activeNegotiation.agreedDeliveryFeeUsd ?? activeNegotiation.requestedDeliveryFeeUsd ?? 3.5)
-                      ).toFixed(2)}
-                    </span>
-                  </div>
-
-                  {activeNegotiation.status === 'ACCEPTED_BY_VENDOR' && (
-                    <button
-                      type="button"
-                      onClick={() => handleAcceptNegotiatedQuote(activeNegotiation)}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-card bg-seve hover:bg-seve/90 text-brume font-display font-bold text-xs transition shadow-xs"
-                    >
-                      <span>Commander au prix négocié</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Messages Area */}
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-brume/30 p-3 sm:p-6">
-            {messages.map((m) => {
-              const mine = m.senderId === user?.id || m.senderId === 'usr-me' || m.senderId === 'usr-1';
-              const displayLanguage = aiLanguage === 'auto' ? 'fr' : aiLanguage;
-              const incomingTranslated = !mine && autoTranslateEnabled ? getLanguageTranslation(m.translations, displayLanguage) : undefined;
-              const isIncomingTranslated =
-                Boolean(incomingTranslated) && (!m.sourceLanguage || normalizeLanguageKey(m.sourceLanguage) !== normalizeLanguageKey(displayLanguage));
-              const outgoingTranslationEntries = mine && m.translations ? Object.entries(m.translations) : [];
-              const isTranslating = Boolean(translatingIds[m.id]);
-              const showOriginal = Boolean(revealedOriginals[m.id]);
-
-              return (
-                <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
-                  <div
-                    className={`max-w-[92%] px-3 py-2 rounded-card text-xs leading-relaxed space-y-2 sm:max-w-[78%] sm:px-4 sm:py-2.5 ${
-                      mine
-                        ? 'bg-seve text-brume rounded-br-none shadow-xs font-sans'
-                        : 'bg-white text-encre border border-encre/10 rounded-bl-none shadow-xs font-sans'
-                    }`}
-                  >
-                    {isIncomingTranslated && (
-                      <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-seve/10 border border-seve/25 text-[10px] font-semibold text-seve">
-                        <Languages className="w-3 h-3" />
-                        <span>
-                          Traduit · {langDisplayName(m.sourceLanguage)} → {langDisplayName(aiLanguage)}
-                        </span>
-                      </div>
-                    )}
-
-                    {m.attachmentUrl && (
-                      <button
-                        type="button"
-                        onClick={() => setLightboxImage(m.attachmentUrl || null)}
-                        className="block rounded-lg overflow-hidden border border-black/10 bg-black/5 hover:opacity-95 transition"
-                        title="Agrandir la photo"
-                      >
-                        <img
-                          src={m.attachmentUrl}
-                          alt="Photo partagée dans le chat"
-                          referrerPolicy="no-referrer"
-                          className="max-h-56 w-auto object-cover rounded-lg"
-                        />
-                      </button>
-                    )}
-
-                    {m.content && (
-                      <p>{isIncomingTranslated ? incomingTranslated : m.content}</p>
-                    )}
-
-                    {isIncomingTranslated && (
-                      <div className="pt-1 border-t border-encre/10 space-y-1">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setRevealedOriginals((prev) => ({ ...prev, [m.id]: !prev[m.id] }))
-                          }
-                          className="text-[10px] font-semibold text-encre/55 hover:text-nuit underline"
-                        >
-                          {showOriginal ? "Masquer l'original" : `Voir l'original (${langDisplayName(m.sourceLanguage)})`}
-                        </button>
-                        {showOriginal && (
-                          <p className="text-[11px] italic text-encre/70 bg-brume/60 px-2.5 py-1.5 rounded-lg">
-                            {m.content}
-                          </p>
-                        )}
-                      </div>
-                    )}
-
-                    {!mine && !isIncomingTranslated && m.content.trim().length > 0 && (
-                      <div>
-                        <button
-                          type="button"
-                          disabled={isTranslating}
-                          onClick={() => handleTranslateMessage(m, displayLanguage)}
-                          className="inline-flex items-center gap-1 text-[10px] font-semibold text-seve hover:text-nuit transition disabled:opacity-50"
-                        >
-                          <Languages className="w-3 h-3" />
-                          <span>
-                            {isTranslating
-                              ? 'Traduction…'
-                              : `Traduire en ${langDisplayName(displayLanguage)}`}
-                          </span>
-                        </button>
-                      </div>
-                    )}
-
-                    {mine && outgoingTranslationEntries.length > 0 && (
-                      <div className="pt-1.5 border-t border-white/20 space-y-1">
-                        {outgoingTranslationEntries.map(([targetCode, translatedText]) => (
-                          <p key={targetCode} className="text-[11px] text-brume/90">
-                            <span className="font-semibold text-safran">
-                              Traduit en {langDisplayName(targetCode)} :
-                            </span>{' '}
-                            « {translatedText} »
-                          </p>
-                        ))}
-                      </div>
-                    )}
-
-                    {m.location && (
-                      <a
-                        href={m.location.googleMapsUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={`block p-2.5 rounded-lg border text-[11px] transition ${
-                          mine
-                            ? 'bg-nuit/35 border-white/20 text-safran hover:bg-nuit/50'
-                            : 'bg-brume border-seve/30 text-seve hover:bg-seve/10'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2 font-display font-bold">
-                          <span className="inline-flex items-center gap-1">
-                            <MapPin className="w-3.5 h-3.5 shrink-0" />
-                            <span>{m.location.label || 'Point Google Maps'}</span>
-                          </span>
-                          <ExternalLink className="w-3 h-3 shrink-0" />
-                        </div>
-                        <span className="block font-mono text-[10px] opacity-80 mt-0.5">
-                          GPS : {m.location.lat.toFixed(4)}, {m.location.lng.toFixed(4)}
-                          {m.location.distanceKm ? ` · Distance ${m.location.distanceKm} km` : ''}
-                        </span>
-                      </a>
-                    )}
-
-                    {m.deliveryProposal && (
-                      <div
-                        className={`p-2 rounded-lg text-[11px] font-mono ${
-                          mine ? 'bg-white/10 text-brume' : 'bg-safran/20 text-nuit border border-safran/40'
-                        }`}
-                      >
-                        Tarif course proposé : <strong>${m.deliveryProposal.feeUsd.toFixed(2)}</strong>
-                      </div>
-                    )}
-
-                    <span
-                      className={`block text-[9px] font-mono mt-1 ${
-                        mine ? 'text-brume/70 text-right' : 'text-encre/40'
-                      }`}
-                    >
-                      {new Date(m.createdAt).toLocaleTimeString('fr-FR', {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-            <div ref={bottomRef} />
-          </div>
-
-          {/* AI Reply Suggestion & Bidirectional Translation Toolbar */}
-          {activeConv && (
-            <div className="px-3 pt-2 pb-1.5 border-t border-encre/10 bg-brume/40 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
+          {conversations.length > 0 && (
+            <label className="flex min-h-9 items-center gap-2 rounded-xl bg-brume/80 px-3 text-encre/60 focus-within:bg-brume focus-within:ring-2 focus-within:ring-seve/25">
+              <Search className="h-3.5 w-3.5 shrink-0 text-encre/45" aria-hidden="true" />
+              <input
+                type="search"
+                value={convSearch}
+                onChange={(e) => setConvSearch(e.target.value)}
+                placeholder="Rechercher une discussion…"
+                aria-label="Rechercher une discussion"
+                className="min-w-0 flex-1 bg-transparent text-xs text-nuit placeholder:text-encre/45 outline-none"
+              />
+              {convSearch && (
                 <button
                   type="button"
-                  disabled={suggestingAi}
-                  onClick={handleSuggestReply}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-card bg-nuit text-safran border border-safran/30 text-[11px] font-display font-bold hover:bg-nuit/90 transition disabled:opacity-50"
+                  onClick={() => setConvSearch('')}
+                  aria-label="Effacer la recherche"
+                  className="shrink-0 rounded-full p-0.5 text-encre/45 hover:text-nuit"
                 >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>{suggestingAi ? 'Rédaction IA…' : 'Suggérer une réponse (IA)'}</span>
+                  <X className="h-3.5 w-3.5" />
                 </button>
+              )}
+            </label>
+          )}
+        </div>
 
-                <label className="inline-flex items-center gap-1 text-[10px] font-semibold text-encre/70">
-                  <span>Ma langue :</span>
-                  <input
-                    value={aiLanguageDraft}
-                    onChange={(e) => setAiLanguageDraft(e.target.value)}
-                    onBlur={() => handleLanguageChange(aiLanguageDraft)}
-                    onKeyDown={(e) => { if (e.key === 'Enter') handleLanguageChange(aiLanguageDraft); }}
-                    list="zandogo-chat-languages"
-                    aria-label="Ma langue dans ce chat"
-                    className="w-32 rounded-card border border-encre/15 bg-white px-2 py-1 text-[11px] text-nuit outline-none focus:border-seve sm:w-36"
-                  />
-                </label>
-
-                <label className="inline-flex items-center gap-1 text-[10px] font-semibold text-encre/70">
-                  <Languages className="w-3 h-3 text-seve" />
-                  <span>Traduire pour :</span>
-                  <input
-                    value={recipientLanguage}
-                    onChange={(e) => setRecipientLanguage(e.target.value as 'auto' | AiLanguage)}
-                    list="zandogo-chat-languages"
-                    aria-label="Langue du destinataire"
-                    className="w-32 rounded-card border border-encre/15 bg-white px-2 py-1 text-[11px] text-nuit outline-none focus:border-seve sm:w-36"
-                  />
-                  <datalist id="zandogo-chat-languages">
-                    <option value="auto">Auto (profil)</option>
-                    {AI_LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
-                    {LANGUAGE_SUGGESTIONS.map((language) => <option key={language} value={language} />)}
-                  </datalist>
-                </label>
-
+        <div className="flex-1 divide-y divide-encre/5 overflow-y-auto">
+          {loadingConversations && conversations.length === 0 ? (
+            <div className="space-y-1 p-2" aria-busy="true" aria-label="Chargement des conversations">
+              {[0, 1, 2, 3, 4].map((i) => (
+                <div key={i} className="flex items-center gap-3 rounded-xl px-2.5 py-2.5">
+                  <div className="h-11 w-11 shrink-0 animate-pulse rounded-full bg-brume" />
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <div className="h-3 w-2/3 animate-pulse rounded bg-brume" />
+                    <div className="h-2.5 w-full animate-pulse rounded bg-brume/80" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : conversations.length === 0 ? (
+            <div className="flex h-full min-h-[16rem] flex-col items-center justify-center px-6 py-10 text-center">
+              <span className="flex h-12 w-12 items-center justify-center rounded-full bg-seve/10 text-seve">
+                <MessageSquare className="h-6 w-6" />
+              </span>
+              <p className="mt-3 font-display text-sm font-bold text-nuit">
+                Aucun message pour l&apos;instant
+              </p>
+              <p className="mt-1 max-w-[16rem] text-xs leading-relaxed text-encre/55">
+                Ouvrez un produit ou une boutique pour discuter avec un vendeur ou un livreur.
+              </p>
+              <Link
+                to="/products"
+                className="mt-4 inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-seve px-4 font-display text-xs font-bold text-white transition hover:bg-seve/90"
+              >
+                <span>Explorer le catalogue</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+          ) : visibleConversations.length === 0 ? (
+            <div className="px-6 py-10 text-center text-xs text-encre/55">
+              Aucune discussion trouvée pour « {convSearch.trim()} ».
+            </div>
+          ) : (
+            visibleConversations.map((c) => {
+              const active = c.id === activeId;
+              const lastMsg = c.messages[c.messages.length - 1];
+              const isDelivery = c.type === 'CUSTOMER_DELIVERY';
+              const convOnline = getUserPresence(c.otherUserId)?.isOnline ?? c.otherUserOnline ?? false;
+              const convInitials = getConversationInitials(c.storeName);
+              const previewText = lastMsg
+                ? lastMsg.attachmentUrl
+                  ? lastMsg.content
+                    ? lastMsg.content
+                    : 'Photo partagée'
+                  : lastMsg.content || (lastMsg.location ? 'Position partagée' : 'Nouveau message')
+                : 'Nouvelle conversation';
+              return (
                 <button
+                  key={c.id}
                   type="button"
-                  onClick={() => setAutoTranslateEnabled((v) => !v)}
-                  className={`px-2 py-1 rounded-card text-[10px] font-mono font-bold border transition ${
-                    autoTranslateEnabled
-                      ? 'bg-seve/15 text-seve border-seve/30'
-                      : 'bg-white text-encre/55 border-encre/15'
+                  onClick={() => setActiveId(c.id)}
+                  aria-current={active ? 'true' : undefined}
+                  className={`flex min-h-[68px] w-full items-center gap-3 px-3.5 py-2.5 text-left transition ${
+                    active
+                      ? 'bg-seve/10'
+                      : 'hover:bg-brume/60 active:bg-brume'
                   }`}
                 >
-                  {autoTranslateEnabled ? 'Trad. Auto ON' : 'Trad. Auto OFF'}
-                </button>
-              </div>
-              {aiSuggestError ? (
-                <span className="text-[11px] text-wax font-medium">{aiSuggestError}</span>
-              ) : (
-                <span className="text-[10px] text-encre/55">
-                  Écrivez en {langDisplayName(aiLanguage)} : l’interlocuteur reçoit la traduction dans sa langue.
-                </span>
-              )}
-            </div>
-          )}
-
-          {/* Pending Photo Preview & Validation Error */}
-          {(pendingPhoto || photoError) && (
-            <div className="px-3 py-2 border-t border-encre/10 bg-brume/50 flex flex-wrap items-center justify-between gap-2">
-              {pendingPhoto && (
-                <div className="flex items-center gap-2.5">
-                  <img
-                    src={pendingPhoto.previewUrl}
-                    alt={pendingPhoto.name}
-                    className="h-12 w-12 rounded-lg object-cover border border-encre/15"
-                  />
-                  <div className="text-xs min-w-0">
-                    <p className="font-semibold text-nuit truncate max-w-[200px]">{pendingPhoto.name}</p>
-                    <p className="text-[10px] font-mono text-seve">
-                      {formatCompressionSummary(pendingPhoto.stats)}
-                    </p>
+                  <div className="relative shrink-0">
+                    <div
+                      className={`flex h-11 w-11 items-center justify-center rounded-full font-display text-xs font-bold ${
+                        active
+                          ? 'bg-seve text-white'
+                          : isDelivery
+                          ? 'bg-safran/20 text-nuit'
+                          : 'bg-nuit text-safran'
+                      }`}
+                    >
+                      {convInitials}
+                    </div>
+                    {convOnline && (
+                      <span
+                        className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white bg-seve"
+                        aria-label="En ligne"
+                      />
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setPendingPhoto(null)}
-                    className="p-1 rounded-full text-encre/50 hover:text-wax hover:bg-wax/10 transition"
-                    title="Retirer la photo"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              )}
-              {photoError && <p className="text-[11px] font-semibold text-wax">{photoError}</p>}
-            </div>
-          )}
 
-          {/* Input Bar */}
-          <form onSubmit={handleSend} className="p-3 border-t border-encre/10 bg-white flex items-center gap-2">
-            {activeConv && (
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span
+                        className={`truncate font-display text-sm ${
+                          active ? 'font-extrabold text-seve' : 'font-bold text-nuit'
+                        }`}
+                      >
+                        {c.storeName || 'Boutique Partenaire'}
+                      </span>
+                      <span className="shrink-0 text-[10px] font-medium text-encre/45 tabular-nums">
+                        {formatConversationTimestamp(lastMsg?.createdAt)}
+                      </span>
+                    </div>
+
+                    <p className="mt-0.5 flex items-center gap-1 truncate text-xs text-encre/60">
+                      {lastMsg?.attachmentUrl && <Camera className="h-3 w-3 shrink-0 text-encre/45" />}
+                      <span className="truncate">{previewText}</span>
+                    </p>
+
+                    <div className="mt-0.5 flex items-center gap-1 text-[11px] text-encre/45">
+                      {isDelivery ? (
+                        <Truck className="h-3 w-3 shrink-0 text-seve/80" />
+                      ) : (
+                        <Handshake className="h-3 w-3 shrink-0 text-encre/40" />
+                      )}
+                      <span className="truncate">
+                        {isDelivery ? 'Livreur' : 'Vendeur'}
+                        {c.city ? ` · ${c.city}` : ''}
+                      </span>
+                    </div>
+                  </div>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </aside>
+
+      {/* Right: Full-Height Active Chat Workspace */}
+      <section
+        aria-label={activeConv ? `Discussion avec ${activeConv.storeName || 'interlocuteur'}` : 'Espace de discussion'}
+        className={`${activeConv ? 'flex' : 'hidden'} min-h-0 min-w-0 flex-1 flex-col bg-[#F1F4F2] md:flex`}
+      >
+        {!activeConv ? (
+          <div className="flex flex-1 flex-col items-center justify-center bg-white px-6 text-center">
+            <span className="flex h-14 w-14 items-center justify-center rounded-full bg-brume text-seve">
+              <MessageSquare className="h-7 w-7" />
+            </span>
+            <h2 className="mt-4 font-display text-base font-bold text-nuit">
+              Sélectionnez une discussion
+            </h2>
+            <p className="mt-1 max-w-xs text-xs leading-relaxed text-encre/55">
+              Choisissez un vendeur ou un livreur à gauche pour voir vos messages et négocier librement.
+            </p>
+          </div>
+        ) : (
+          <>
+            {/* 1. Single Clean Chat Header */}
+            <div className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-encre/10 bg-white px-2 sm:h-14 sm:px-4">
+              <div className="flex min-w-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveId(null)}
+                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-nuit transition hover:bg-brume md:hidden"
+                  aria-label="Retour aux conversations"
+                >
+                  <ArrowLeft className="h-5 w-5" />
+                </button>
+
+                <div className="relative shrink-0">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-full bg-nuit font-display text-xs font-bold text-safran">
+                    {initials}
+                  </div>
+                  {activeIsOnline && (
+                    <span
+                      className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-white bg-seve"
+                      aria-hidden="true"
+                    />
+                  )}
+                </div>
+
+                <div className="min-w-0">
+                  <p className="truncate font-display text-sm font-bold leading-tight text-nuit">
+                    {activeConv.storeName || 'Boutique Partenaire'}
+                  </p>
+                  <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-encre/55">
+                    <OnlineBadge
+                      compact
+                      isOnline={activeIsOnline}
+                      lastSeenAt={activeLastSeenAt}
+                    />
+                    <span className="hidden sm:inline">·</span>
+                    <span className="hidden truncate sm:inline">
+                      {activeConv.type === 'CUSTOMER_DELIVERY'
+                        ? `Livreur${activeConv.distanceKm ? ` · ${activeConv.distanceKm} km` : ''}`
+                        : 'Vendeur vérifié'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
               <button
                 type="button"
-                onClick={() => { setMapsError(null); setMapsModalOpen(true); }}
-                className="p-2.5 rounded-card border border-encre/15 text-seve hover:bg-seve/10 transition shrink-0"
-                title="Partager une position ou un itinéraire Google Maps"
-                aria-label="Partager une position ou un itinéraire"
+                onClick={() => {
+                  setMapsError(null);
+                  setMapsModalOpen(true);
+                }}
+                className="inline-flex min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-seve/10 px-3 text-xs font-display font-bold text-seve transition hover:bg-seve/20"
+                title="Partager une position ou un trajet Google Maps"
               >
-                <MapPin className="w-4 h-4" />
-              </button>
-            )}
-            <input
-              ref={chatPhotoInputRef}
-              type="file"
-              accept={acceptAttribute('CHAT_IMAGE')}
-              onChange={handleChatPhotoSelect}
-              className="hidden"
-            />
-            <input
-              ref={chatCameraInputRef}
-              type="file"
-              accept="image/*"
-              capture="environment"
-              onChange={handleChatPhotoSelect}
-              className="hidden"
-            />
-            <button
-              type="button"
-              onClick={() => chatPhotoInputRef.current?.click()}
-              className="p-2.5 rounded-card border border-encre/15 text-seve hover:bg-seve/10 transition shrink-0"
-              title="Choisir une photo depuis la galerie (JPEG, PNG, WebP · max 5 Mo)"
-              aria-label="Joindre une photo depuis la galerie"
-            >
-              <ImagePlus className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => chatCameraInputRef.current?.click()}
-              className="p-2.5 rounded-card border border-encre/15 text-nuit hover:bg-brume transition shrink-0"
-              title="Prendre une photo avec la caméra"
-              aria-label="Prendre une photo avec la caméra"
-            >
-              <Camera className="w-4 h-4" />
-            </button>
-            <input
-              type="text"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder="Écrire votre message (ou joindre une photo)..."
-              className="flex-1 px-4 py-2.5 rounded-card border border-encre/20 text-xs text-encre outline-none focus:border-seve focus:ring-1 focus:ring-seve bg-white placeholder-encre/40"
-            />
-            <button
-              type="submit"
-              disabled={(!draft.trim() && !pendingPhoto) || sending}
-              className="px-5 py-2.5 rounded-card bg-seve hover:bg-seve/90 text-brume font-display font-bold text-xs transition disabled:opacity-40 flex items-center gap-1.5 shadow-xs"
-            >
-              <span>{sending ? 'Envoi…' : 'Envoyer'}</span>
-              <Send className="w-3.5 h-3.5" />
-            </button>
-          </form>
-        </div>
-      </div>
-
-      {/* Share Google Maps Modal */}
-      {mapsModalOpen && (
-        <div className="fixed inset-0 z-50 bg-nuit/75 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-card max-w-md w-full p-6 shadow-2xl border border-encre/10 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="font-display font-bold text-base text-nuit flex items-center gap-2">
-                <MapPin className="w-4 h-4 text-seve" />
-                <span>Partager une position ou un itinéraire</span>
-              </h3>
-              <button type="button" onClick={() => setMapsModalOpen(false)} className="text-encre/40 hover:text-nuit">
-                <X className="w-5 h-5" />
+                <MapPin className="h-3.5 w-3.5 shrink-0" />
+                <span>Position</span>
               </button>
             </div>
 
-            <p className="text-xs text-encre/65">
-              Choisissez votre position actuelle, un repère ou un lien Google Maps. Le destinataire verra le point partagé; votre position ne sera pas suivie en continu. En livraison, le point pourra servir de destination au trajet.
-            </p>
+            {/* 2. Ultra-Slim Context Strip (Product / Negotiation — only when present) */}
+            {(activeConv.productTitle || activeConv.productPriceUsd) && (
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-encre/8 bg-white px-3 py-1.5 sm:px-4">
+                <div className="flex min-w-0 items-center gap-2">
+                  <img
+                    src={activeConv.productImage || '/src/assets/images/marketplace_parcel_default_1794567970796.jpg'}
+                    alt={activeConv.productTitle || 'Produit lié'}
+                    className="h-7 w-7 shrink-0 rounded-md border border-encre/10 object-cover"
+                  />
+                  <p className="min-w-0 truncate text-xs text-nuit">
+                    <span className="font-semibold">{activeConv.productTitle || 'Article ZandoGo'}</span>
+                    {activeConv.productPriceUsd && (
+                      <span className="ml-1.5 font-bold text-seve tabular-nums">
+                        {formatPrimaryPrice(activeConv.productPriceUsd)}
+                      </span>
+                    )}
+                  </p>
+                </div>
+
+                <Link
+                  to={activeConv.productId ? `/products/${activeConv.productId}` : '/products'}
+                  className="inline-flex min-h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-[11px] font-semibold text-seve transition hover:bg-seve/10"
+                >
+                  <span>Fiche</span>
+                  <ExternalLink className="h-3 w-3" />
+                </Link>
+              </div>
+            )}
+
+            {activeConv.type === 'CUSTOMER_DELIVERY' && activeConv.deliveryNegotiation && (() => {
+              const agreed = activeConv.deliveryNegotiation.status === 'AGREED';
+              return (
+                <div
+                  className={`shrink-0 border-b px-3 py-1.5 sm:px-4 ${
+                    agreed
+                      ? 'border-seve/20 bg-seve/10 text-nuit'
+                      : 'border-safran/35 bg-[#FFF9EB] text-nuit'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setNegotiationExpanded((v) => !v)}
+                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                    >
+                      <Truck className={`h-3.5 w-3.5 shrink-0 ${agreed ? 'text-seve' : 'text-nuit/75'}`} />
+                      <p className="min-w-0 truncate text-xs font-semibold text-nuit">
+                        Livraison{' '}
+                        <span className="font-display font-extrabold tabular-nums">
+                          ${Number(activeConv.deliveryNegotiation.proposedFeeUsd).toFixed(2)}
+                        </span>
+                        <span className={`ml-1.5 text-[11px] font-medium ${agreed ? 'text-seve' : 'text-encre/60'}`}>
+                          ·{' '}
+                          {agreed
+                            ? 'Convenu'
+                            : activeConv.deliveryNegotiation.status === 'COUNTERED'
+                            ? 'Contre-offre'
+                            : 'En discussion'}
+                          {activeConv.distanceKm ? ` · ${activeConv.distanceKm} km` : ''}
+                        </span>
+                      </p>
+                      {negotiationExpanded ? (
+                        <ChevronUp className="h-3.5 w-3.5 shrink-0 text-encre/50" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-encre/50" />
+                      )}
+                    </button>
+
+                    <Link
+                      to="/orders"
+                      className="inline-flex min-h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-seve px-2.5 text-[11px] font-display font-bold text-white transition hover:bg-seve/90"
+                    >
+                      <span>Payer</span>
+                      <ArrowRight className="h-3 w-3" />
+                    </Link>
+                  </div>
+
+                  {negotiationExpanded && (
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-encre/10 pt-2 text-xs">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="relative w-24">
+                          <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 font-mono text-xs font-bold text-seve">
+                            $
+                          </span>
+                          <input
+                            type="number"
+                            step="0.5"
+                            min="1"
+                            value={deliveryOfferInput}
+                            onChange={(e) => setDeliveryOfferInput(e.target.value)}
+                            aria-label="Tarif de livraison proposé en dollars"
+                            className="min-h-8 w-full rounded-lg border border-encre/20 bg-white pl-6 pr-2 font-display text-xs font-bold text-nuit outline-none focus:border-seve"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          disabled={deliveryBusy}
+                          onClick={() => handleDeliveryOffer('PROPOSE')}
+                          className="min-h-8 rounded-lg bg-nuit px-3 font-display text-xs font-bold text-white transition hover:bg-nuit/90 disabled:opacity-50"
+                        >
+                          Proposer
+                        </button>
+                        {!agreed && (
+                          <button
+                            type="button"
+                            disabled={deliveryBusy}
+                            onClick={() => handleDeliveryOffer('ACCEPT')}
+                            className="min-h-8 rounded-lg bg-seve px-3 font-display text-xs font-bold text-white transition hover:bg-seve/90 disabled:opacity-50"
+                          >
+                            Valider
+                          </button>
+                        )}
+                      </div>
+
+                      {safeClientLocationUrl && (
+                        <a
+                          href={safeClientLocationUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-seve hover:underline"
+                        >
+                          <MapPin className="h-3 w-3 shrink-0" />
+                          <span>Point de livraison</span>
+                          <ExternalLink className="h-3 w-3 shrink-0" />
+                        </a>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {activeNegotiation && activeConv.type === 'CUSTOMER_VENDOR' && (() => {
+              const unitPrice = activeNegotiation.agreedPriceUsd || activeNegotiation.requestedPriceUsd;
+              const deliveryFee = activeNegotiation.agreedDeliveryFeeUsd ?? activeNegotiation.requestedDeliveryFeeUsd ?? 3.5;
+              const total = unitPrice * activeNegotiation.requestedQty + deliveryFee;
+              const accepted = activeNegotiation.status === 'ACCEPTED_BY_VENDOR';
+              return (
+                <div
+                  className={`shrink-0 border-b px-3 py-1.5 sm:px-4 ${
+                    accepted
+                      ? 'border-seve/20 bg-seve/10 text-nuit'
+                      : 'border-safran/35 bg-[#FFF9EB] text-nuit'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setNegotiationExpanded((v) => !v)}
+                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                    >
+                      <Handshake className={`h-3.5 w-3.5 shrink-0 ${accepted ? 'text-seve' : 'text-nuit/75'}`} />
+                      <p className="min-w-0 truncate text-xs font-semibold text-nuit">
+                        Offre{' '}
+                        <span className="font-display font-extrabold tabular-nums">
+                          ${total.toFixed(2)}
+                        </span>
+                        <span className={`ml-1.5 text-[11px] font-medium ${accepted ? 'text-seve' : 'text-encre/60'}`}>
+                          ·{' '}
+                          {accepted
+                            ? 'Validée'
+                            : activeNegotiation.status === 'CONVERTED_TO_ORDER'
+                            ? 'Au panier'
+                            : 'En attente'}
+                        </span>
+                      </p>
+                      {negotiationExpanded ? (
+                        <ChevronUp className="h-3.5 w-3.5 shrink-0 text-encre/50" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-encre/50" />
+                      )}
+                    </button>
+
+                    {accepted && (
+                      <button
+                        type="button"
+                        onClick={() => handleAcceptNegotiatedQuote(activeNegotiation)}
+                        className="inline-flex min-h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-seve px-2.5 text-[11px] font-display font-bold text-white transition hover:bg-seve/90"
+                      >
+                        <span>Commander</span>
+                        <ArrowRight className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+
+                  {negotiationExpanded && (
+                    <div className="mt-2 flex flex-wrap gap-x-6 gap-y-1 border-t border-encre/10 pt-2 text-[11px] text-encre/75">
+                      <span>
+                        Article : <strong className="text-nuit tabular-nums">${unitPrice} × {activeNegotiation.requestedQty} pcs</strong>
+                      </span>
+                      <span>
+                        Transport : <strong className="text-nuit tabular-nums">${deliveryFee}</strong> ({activeNegotiation.destinationCity || 'Goma'})
+                      </span>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* Inline Dismissible Notice */}
+            {acceptingNotice && (
+              <div
+                role="status"
+                className="flex shrink-0 items-center justify-between gap-2 border-b border-seve/20 bg-seve/10 px-3 py-1.5 text-xs font-medium text-seve sm:px-4"
+              >
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <Check className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{acceptingNotice}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAcceptingNotice(null)}
+                  aria-label="Fermer la notification"
+                  className="shrink-0 rounded-full p-0.5 text-seve/70 transition hover:bg-seve/15 hover:text-seve"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* 3. Wide, Unobstructed Messages Stream */}
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <div className="mx-auto flex min-h-full w-full max-w-4xl flex-col px-3 py-3 sm:px-6 sm:py-4">
+                {messages.length === 0 ? (
+                  <div className="flex flex-1 flex-col items-center justify-center py-10 text-center">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white text-seve shadow-2xs">
+                      <MessageSquare className="h-5 w-5" />
+                    </span>
+                    <p className="mt-3 text-xs font-semibold text-nuit">
+                      Démarrez la discussion
+                    </p>
+                    <p className="mt-1 max-w-[16rem] text-[11px] leading-relaxed text-encre/55">
+                      Écrivez un message, envoyez une photo ou partagez votre position Google Maps.
+                    </p>
+                  </div>
+                ) : (
+                  messages.map((m, idx) => {
+                    const prev = idx > 0 ? messages[idx - 1] : null;
+                    const showDaySeparator =
+                      !prev || formatDayKey(prev.createdAt) !== formatDayKey(m.createdAt);
+                    const mine = m.senderId === user?.id || m.senderId === 'usr-me' || m.senderId === 'usr-1';
+                    const sameAuthorAsPrev =
+                      !showDaySeparator && prev && prev.senderId === m.senderId;
+                    const displayLanguage = aiLanguage === 'auto' ? 'fr' : aiLanguage;
+                    const incomingTranslated =
+                      !mine && autoTranslateEnabled
+                        ? getLanguageTranslation(m.translations, displayLanguage)
+                        : undefined;
+                    const isIncomingTranslated =
+                      Boolean(incomingTranslated) &&
+                      (!m.sourceLanguage ||
+                        normalizeLanguageKey(m.sourceLanguage) !== normalizeLanguageKey(displayLanguage));
+                    const outgoingTranslationEntries =
+                      mine && m.translations ? Object.entries(m.translations) : [];
+                    const isTranslating = Boolean(translatingIds[m.id]);
+                    const showOriginal = Boolean(revealedOriginals[m.id]);
+
+                    const resolvedLocation = resolveMessageLocation(m);
+                    const rawDisplayContent = isIncomingTranslated
+                      ? incomingTranslated || ''
+                      : m.content || '';
+                    const hasStructuredLocation = Boolean(
+                      m.location ||
+                        (m as { metadata?: { kind?: string } | null }).metadata?.kind === 'LOCATION',
+                    );
+                    const visibleContent = resolvedLocation
+                      ? stripLocationUrlFromText(
+                          rawDisplayContent,
+                          resolvedLocation.googleMapsUrl,
+                          hasStructuredLocation,
+                        )
+                      : rawDisplayContent;
+
+                    return (
+                      <div key={m.id}>
+                        {showDaySeparator && (
+                          <div className="my-3 flex justify-center">
+                            <span className="rounded-full bg-white/90 px-3 py-0.5 text-[11px] font-medium text-encre/55 shadow-2xs">
+                              {formatMessageDayLabel(m.createdAt)}
+                            </span>
+                          </div>
+                        )}
+
+                        <div
+                          className={`flex min-w-0 ${mine ? 'justify-end' : 'justify-start'} ${
+                            sameAuthorAsPrev ? 'mt-1' : 'mt-2.5'
+                          }`}
+                        >
+                          <div
+                            className={`min-w-0 max-w-[84%] space-y-1.5 rounded-2xl px-3.5 py-2 text-[13.5px] leading-relaxed break-words [overflow-wrap:anywhere] sm:max-w-[70%] sm:text-sm lg:max-w-[62%] ${
+                              mine
+                                ? 'rounded-br-sm bg-seve text-white shadow-[0_1px_2px_rgba(12,28,34,0.12)]'
+                                : 'rounded-bl-sm bg-white text-encre shadow-[0_1px_2px_rgba(12,28,34,0.06)]'
+                            }`}
+                          >
+                            {isIncomingTranslated && (
+                              <div className="flex items-center gap-1 text-[10px] font-semibold text-seve">
+                                <Languages className="h-3 w-3 shrink-0" />
+                                <span>
+                                  {langDisplayName(m.sourceLanguage)} → {langDisplayName(displayLanguage)}
+                                </span>
+                              </div>
+                            )}
+
+                            {m.attachmentUrl && (
+                              <button
+                                type="button"
+                                onClick={() => setLightboxImage(m.attachmentUrl || null)}
+                                className="block overflow-hidden rounded-xl bg-black/5 transition hover:opacity-95"
+                                title="Agrandir la photo"
+                              >
+                                <img
+                                  src={m.attachmentUrl}
+                                  alt="Photo partagée dans le chat"
+                                  referrerPolicy="no-referrer"
+                                  className="max-h-64 w-auto rounded-xl object-cover"
+                                />
+                              </button>
+                            )}
+
+                            {visibleContent && (
+                              <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                                {renderTextWithLinks(visibleContent, mine)}
+                              </p>
+                            )}
+
+                            {isIncomingTranslated && (
+                              <div className="space-y-1 border-t border-encre/10 pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setRevealedOriginals((prevState) => ({
+                                      ...prevState,
+                                      [m.id]: !prevState[m.id],
+                                    }))
+                                  }
+                                  className="text-[11px] font-medium text-encre/55 underline hover:text-nuit"
+                                >
+                                  {showOriginal
+                                    ? "Masquer l'original"
+                                    : `Original (${langDisplayName(m.sourceLanguage)})`}
+                                </button>
+                                {showOriginal && (
+                                  <p className="rounded-lg bg-brume/70 px-2.5 py-1.5 text-xs italic text-encre/75">
+                                    {m.content}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+
+                            {!mine && !isIncomingTranslated && m.content.trim().length > 0 && (
+                              <button
+                                type="button"
+                                disabled={isTranslating}
+                                onClick={() => handleTranslateMessage(m, displayLanguage)}
+                                className="inline-flex items-center gap-1 text-[11px] font-medium text-seve transition hover:text-nuit disabled:opacity-50"
+                              >
+                                <Languages className="h-3 w-3" />
+                                <span>
+                                  {isTranslating
+                                    ? 'Traduction…'
+                                    : `Traduire en ${langDisplayName(displayLanguage)}`}
+                                </span>
+                              </button>
+                            )}
+
+                            {mine && outgoingTranslationEntries.length > 0 && (
+                              <div className="space-y-1 border-t border-white/20 pt-1.5">
+                                {outgoingTranslationEntries.map(([targetCode, translatedText]) => (
+                                  <p key={targetCode} className="text-xs text-white/90">
+                                    <span className="font-semibold text-safran">
+                                      {langDisplayName(targetCode)} :
+                                    </span>{' '}
+                                    {translatedText}
+                                  </p>
+                                ))}
+                              </div>
+                            )}
+
+                            {resolvedLocation && (
+                              <div
+                                className={`w-full min-w-0 space-y-2 rounded-xl p-2.5 ${
+                                  mine
+                                    ? 'bg-white/15 text-white'
+                                    : 'bg-brume/85 text-nuit'
+                                }`}
+                              >
+                                <div className="flex min-w-0 items-start gap-2.5">
+                                  <span
+                                    className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                                      mine
+                                        ? 'bg-safran text-nuit'
+                                        : 'bg-seve/15 text-seve'
+                                    }`}
+                                  >
+                                    <MapPin className="h-4 w-4" />
+                                  </span>
+                                  <div className="min-w-0 flex-1">
+                                    <p
+                                      className={`break-words font-display text-xs font-bold leading-snug ${
+                                        mine ? 'text-white' : 'text-nuit'
+                                      }`}
+                                    >
+                                      {resolvedLocation.label}
+                                    </p>
+                                    {(typeof resolvedLocation.lat === 'number' &&
+                                      typeof resolvedLocation.lng === 'number') ||
+                                    typeof resolvedLocation.distanceKm === 'number' ? (
+                                      <p
+                                        className={`mt-0.5 break-words font-mono text-[10px] ${
+                                          mine ? 'text-white/75' : 'text-encre/60'
+                                        }`}
+                                      >
+                                        {typeof resolvedLocation.lat === 'number' &&
+                                        typeof resolvedLocation.lng === 'number'
+                                          ? `${resolvedLocation.lat.toFixed(4)}, ${resolvedLocation.lng.toFixed(4)}`
+                                          : ''}
+                                        {typeof resolvedLocation.distanceKm === 'number'
+                                          ? `${typeof resolvedLocation.lat === 'number' ? ' · ' : ''}${resolvedLocation.distanceKm} km`
+                                          : ''}
+                                      </p>
+                                    ) : null}
+                                  </div>
+                                </div>
+                                <a
+                                  href={resolvedLocation.googleMapsUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className={`flex min-h-10 w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 font-display text-xs font-bold transition ${
+                                    mine
+                                      ? 'bg-safran text-nuit hover:bg-safran/90'
+                                      : 'bg-seve text-white hover:bg-seve/90'
+                                  }`}
+                                >
+                                  <Navigation className="h-3.5 w-3.5 shrink-0" />
+                                  <span>Ouvrir dans Google Maps</span>
+                                  <ExternalLink className="h-3 w-3 shrink-0" />
+                                </a>
+                              </div>
+                            )}
+
+                            {m.deliveryProposal && (
+                              <div
+                                className={`rounded-lg px-2.5 py-1.5 text-xs ${
+                                  mine
+                                    ? 'bg-white/15 text-white'
+                                    : 'bg-safran/20 text-nuit'
+                                }`}
+                              >
+                                Tarif course proposé :{' '}
+                                <strong className="tabular-nums">
+                                  ${m.deliveryProposal.feeUsd.toFixed(2)}
+                                </strong>
+                              </div>
+                            )}
+
+                            <div
+                              className={`flex items-center justify-end gap-1 text-[10px] tabular-nums ${
+                                mine ? 'text-white/75' : 'text-encre/40'
+                              }`}
+                            >
+                              <span>{formatMessageTime(m.createdAt)}</span>
+                              {mine && <CheckCheck className="h-3 w-3" aria-hidden="true" />}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+                <div ref={bottomRef} />
+              </div>
+            </div>
+
+            {/* 4. Single Unified Bottom Dock */}
+            <div className="shrink-0 border-t border-encre/10 bg-white">
+              {/* Pop-up AI & Language Quick Bar (only when toggled open or on error) */}
+              {(langSettingsOpen || aiSuggestError) && (
+                <div className="border-b border-encre/8 bg-brume/50 px-3 py-2.5 sm:px-4">
+                  <div className="mx-auto max-w-4xl space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={suggestingAi}
+                          onClick={handleSuggestReply}
+                          className="inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap rounded-full bg-nuit px-3 text-[11px] font-display font-bold text-safran transition hover:bg-nuit/90 disabled:opacity-50"
+                        >
+                          <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                          <span>{suggestingAi ? 'Rédaction…' : 'Suggérer une réponse'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setAutoTranslateEnabled((v) => !v)}
+                          aria-pressed={autoTranslateEnabled}
+                          className={`inline-flex min-h-8 items-center gap-1 whitespace-nowrap rounded-full px-3 text-[11px] font-semibold transition ${
+                            autoTranslateEnabled
+                              ? 'bg-seve/15 text-seve'
+                              : 'bg-white text-encre/60 hover:bg-encre/10'
+                          }`}
+                        >
+                          <Languages className="h-3.5 w-3.5 shrink-0" />
+                          <span>Trad. auto {autoTranslateEnabled ? 'ON' : 'OFF'}</span>
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLangSettingsOpen(false);
+                          setAiSuggestError(null);
+                        }}
+                        aria-label="Fermer les outils de rédaction"
+                        className="rounded-full p-1 text-encre/45 transition hover:bg-encre/10 hover:text-nuit"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    {aiSuggestError && (
+                      <p className="text-[11px] font-medium text-wax">{aiSuggestError}</p>
+                    )}
+
+                    {langSettingsOpen && (
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <label className="flex flex-col gap-1 text-[11px] font-semibold text-encre/70">
+                          <span>Ma langue</span>
+                          <input
+                            value={aiLanguageDraft}
+                            onChange={(e) => setAiLanguageDraft(e.target.value)}
+                            onBlur={() => handleLanguageChange(aiLanguageDraft)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') handleLanguageChange(aiLanguageDraft);
+                            }}
+                            list="zandogo-chat-languages"
+                            aria-label="Ma langue dans ce chat"
+                            className="min-h-9 rounded-xl border border-encre/15 bg-white px-3 text-xs text-nuit outline-none focus:border-seve"
+                          />
+                        </label>
+
+                        <label className="flex flex-col gap-1 text-[11px] font-semibold text-encre/70">
+                          <span>Langue du destinataire</span>
+                          <input
+                            value={recipientLanguage}
+                            onChange={(e) =>
+                              setRecipientLanguage(e.target.value as 'auto' | AiLanguage)
+                            }
+                            list="zandogo-chat-languages"
+                            aria-label="Langue du destinataire"
+                            className="min-h-9 rounded-xl border border-encre/15 bg-white px-3 text-xs text-nuit outline-none focus:border-seve"
+                          />
+                          <datalist id="zandogo-chat-languages">
+                            <option value="auto">Auto (profil)</option>
+                            {AI_LANGUAGES.map((l) => (
+                              <option key={l.code} value={l.code}>
+                                {l.label}
+                              </option>
+                            ))}
+                            {LANGUAGE_SUGGESTIONS.map((language) => (
+                              <option key={language} value={language} />
+                            ))}
+                          </datalist>
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Pending Photo Preview & Validation Error */}
+              {(pendingPhoto || photoError) && (
+                <div className="border-b border-encre/8 bg-brume/45 px-3 py-2 sm:px-4">
+                  <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-2">
+                    {pendingPhoto && (
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <img
+                          src={pendingPhoto.previewUrl}
+                          alt={pendingPhoto.name}
+                          className="h-11 w-11 shrink-0 rounded-xl border border-encre/10 object-cover"
+                        />
+                        <div className="min-w-0 text-xs">
+                          <p className="max-w-[12rem] truncate font-semibold text-nuit">
+                            {pendingPhoto.name}
+                          </p>
+                          <p className="font-mono text-[10px] text-seve">
+                            {formatCompressionSummary(pendingPhoto.stats)}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setPendingPhoto(null)}
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-encre/50 transition hover:bg-wax/10 hover:text-wax"
+                          aria-label="Retirer la photo"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                    )}
+                    {photoError && (
+                      <p className="text-[11px] font-semibold text-wax">{photoError}</p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Single Clean Composer Row */}
+              <form onSubmit={handleSend} className="px-2 py-2 sm:px-4 sm:py-2.5">
+                <div className="mx-auto flex w-full max-w-4xl items-center gap-1 sm:gap-1.5">
+                  <input
+                    ref={chatPhotoInputRef}
+                    type="file"
+                    accept={acceptAttribute('CHAT_IMAGE')}
+                    onChange={handleChatPhotoSelect}
+                    className="hidden"
+                  />
+                  <input
+                    ref={chatCameraInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={handleChatPhotoSelect}
+                    className="hidden"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => chatPhotoInputRef.current?.click()}
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-encre/60 transition hover:bg-brume hover:text-seve sm:h-10 sm:w-10"
+                    title="Choisir une photo depuis la galerie"
+                    aria-label="Joindre une photo depuis la galerie"
+                  >
+                    <ImagePlus className="h-5 w-5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => chatCameraInputRef.current?.click()}
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-encre/60 transition hover:bg-brume hover:text-nuit sm:h-10 sm:w-10"
+                    title="Prendre une photo avec la caméra"
+                    aria-label="Prendre une photo avec la caméra"
+                  >
+                    <Camera className="h-5 w-5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setLangSettingsOpen((v) => !v)}
+                    aria-expanded={langSettingsOpen}
+                    title="Suggestion IA & traduction"
+                    aria-label="Ouvrir les outils de suggestion IA et traduction"
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition sm:h-10 sm:w-10 ${
+                      langSettingsOpen || suggestingAi
+                        ? 'bg-nuit text-safran'
+                        : 'text-encre/60 hover:bg-brume hover:text-nuit'
+                    }`}
+                  >
+                    <Sparkles className="h-[18px] w-[18px]" />
+                  </button>
+
+                  <input
+                    type="text"
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    placeholder="Écrire un message…"
+                    className="min-h-10 min-w-0 flex-1 rounded-full bg-brume/85 px-3.5 text-base text-encre placeholder-encre/45 outline-none transition focus:bg-brume focus:ring-2 focus:ring-seve/30 sm:px-4 sm:text-sm"
+                  />
+
+                  <button
+                    type="submit"
+                    disabled={(!draft.trim() && !pendingPhoto) || sending}
+                    aria-label="Envoyer le message"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-seve text-white shadow-xs transition hover:bg-seve/90 disabled:opacity-40 sm:w-auto sm:gap-1.5 sm:px-4"
+                  >
+                    <span className="hidden font-display text-xs font-bold sm:inline">
+                      {sending ? 'Envoi…' : 'Envoyer'}
+                    </span>
+                    <Send className="h-4 w-4" />
+                  </button>
+                </div>
+              </form>
+            </div>
+          </>
+        )}
+      </section>
+
+      {/* Share Google Maps Modal (Bottom Sheet on Mobile) */}
+      {mapsModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-nuit/70 backdrop-blur-xs sm:items-center sm:p-4"
+          onClick={() => setMapsModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md max-h-[88dvh] space-y-4 overflow-y-auto rounded-t-3xl bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto h-1 w-10 rounded-full bg-encre/15 sm:hidden" aria-hidden="true" />
+
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="flex items-center gap-2 font-display text-base font-bold text-nuit">
+                  <MapPin className="h-4 w-4 shrink-0 text-seve" />
+                  <span>Partager une position</span>
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-encre/60">
+                  Envoyez un point précis ou un lien Google Maps. Votre position n&apos;est jamais suivie en continu.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMapsModalOpen(false)}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-encre/50 transition hover:bg-brume hover:text-nuit"
+                aria-label="Fermer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
 
             <button
               type="button"
               disabled={deliveryBusy}
               onClick={() => {
-                  setMapsError(null);
+                setMapsError(null);
                 if (navigator.geolocation) {
                   navigator.geolocation.getCurrentPosition(
                     (pos) =>
@@ -1159,49 +1634,55 @@ export function ChatPage() {
                         { lat: pos.coords.latitude, lng: pos.coords.longitude },
                         'Ma position actuelle',
                       ),
-                      () => setMapsError('Position inaccessible. Autorisez la localisation ou collez un lien Google Maps ci-dessous.'),
-                      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
+                    () =>
+                      setMapsError(
+                        'Position inaccessible. Autorisez la localisation ou collez un lien Google Maps ci-dessous.',
+                      ),
+                    { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
                   );
                 } else {
-                    setMapsError('La géolocalisation est indisponible dans ce navigateur. Collez un lien Google Maps ci-dessous.');
+                  setMapsError(
+                    'La géolocalisation est indisponible dans ce navigateur. Collez un lien Google Maps ci-dessous.',
+                  );
                 }
               }}
-              className="w-full py-2.5 px-4 rounded-card bg-seve text-brume font-display font-bold text-xs hover:bg-seve/90 transition flex items-center justify-center gap-2"
+              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-seve px-4 font-display text-xs font-bold text-white transition hover:bg-seve/90 disabled:opacity-50"
             >
-              <Navigation className="w-4 h-4" />
-              <span>Utiliser ma position actuelle comme destination</span>
+              <Navigation className="h-4 w-4 shrink-0" />
+              <span>Utiliser ma position actuelle</span>
             </button>
 
-            <div className="space-y-1.5">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-encre/60">
-                Ou choisir un repère à Goma :
+            <div className="space-y-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-encre/50">
+                Repères rapides à Goma
               </p>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                 {GOMA_ZONES.map((z) => (
                   <button
                     key={z.label}
                     type="button"
                     disabled={deliveryBusy}
                     onClick={() => handleSendLocation({ lat: z.lat, lng: z.lng }, z.label)}
-                    className="px-2.5 py-1 rounded-full border border-encre/15 bg-brume/60 hover:border-seve text-[11px] font-medium text-nuit transition"
+                    className="flex min-h-10 items-center gap-2 rounded-xl bg-brume/70 px-3 py-2 text-left text-xs font-medium text-nuit transition hover:bg-seve/10 hover:text-seve disabled:opacity-50"
                   >
-                    {z.label}
+                    <MapPin className="h-3.5 w-3.5 shrink-0 text-seve" />
+                    <span className="truncate">{z.label.replace(/^(Goma|Karisimbi)\s*·\s*/, '')}</span>
                   </button>
                 ))}
               </div>
             </div>
 
-            <div className="pt-2 border-t border-encre/10 space-y-2">
-              <label className="block text-[11px] font-semibold text-encre/75">
-                Ou coller un lien Google Maps de votre point ou itinéraire :
+            <div className="space-y-2 border-t border-encre/10 pt-3">
+              <label className="block text-xs font-semibold text-nuit">
+                Ou coller un lien Google Maps
               </label>
-              <div className="flex gap-2">
+              <div className="flex flex-col gap-2 sm:flex-row">
                 <input
-                  type="text"
+                  type="url"
                   value={mapsUrlInput}
                   onChange={(e) => setMapsUrlInput(e.target.value)}
-                  placeholder="https://www.google.com/maps/dir/.../@-1.67,29.22,15z"
-                  className="flex-1 rounded-card border border-encre/20 px-3 py-2 text-xs outline-none focus:border-seve"
+                  placeholder="https://www.google.com/maps/..."
+                  className="min-h-10 min-w-0 flex-1 rounded-xl border border-encre/15 bg-brume/40 px-3 text-base text-nuit outline-none focus:border-seve focus:bg-white sm:text-xs"
                 />
                 <button
                   type="button"
@@ -1209,19 +1690,30 @@ export function ChatPage() {
                   onClick={() => {
                     const parsed = parseGoogleMapsShare(mapsUrlInput);
                     if (!parsed) {
-                      setMapsError('Collez un lien Google Maps HTTPS qui contient les coordonnées du point ou du trajet.');
+                      setMapsError(
+                        'Collez un lien Google Maps HTTPS qui contient les coordonnées du point ou du trajet.',
+                      );
                       return;
                     }
                     handleSendLocation(parsed.coords, 'Point ou itinéraire Google Maps', parsed.url);
                   }}
-                  className="px-4 py-2 rounded-card bg-nuit text-brume text-xs font-display font-bold disabled:opacity-40"
+                  className="min-h-10 shrink-0 rounded-xl bg-nuit px-4 font-display text-xs font-bold text-white transition hover:bg-nuit/90 disabled:opacity-40"
                 >
                   Envoyer
                 </button>
               </div>
-              {mapsUrlInput.trim() && !parseGoogleMapsShare(mapsUrlInput) && <p className="text-[11px] text-encre/55">Le lien doit être un lien Google Maps HTTPS avec un point ou un itinéraire lisible.</p>}
+              {mapsUrlInput.trim() && !parseGoogleMapsShare(mapsUrlInput) && (
+                <p className="text-[11px] text-encre/55">
+                  Le lien doit être un lien Google Maps HTTPS avec des coordonnées lisibles.
+                </p>
+              )}
             </div>
-            {mapsError && <p role="alert" className="rounded-lg border border-wax/20 bg-wax/5 px-3 py-2 text-xs text-wax">{mapsError}</p>}
+
+            {mapsError && (
+              <p role="alert" className="rounded-xl bg-wax/10 px-3 py-2 text-xs font-medium text-wax">
+                {mapsError}
+              </p>
+            )}
           </div>
         </div>
       )}
@@ -1229,23 +1721,23 @@ export function ChatPage() {
       {/* Lightbox Photo Modal */}
       {lightboxImage && (
         <div
-          className="fixed inset-0 z-50 bg-nuit/85 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-nuit/90 p-4 backdrop-blur-xs"
           onClick={() => setLightboxImage(null)}
         >
-          <div className="relative max-w-3xl max-h-[85vh]" onClick={(e) => e.stopPropagation()}>
+          <div className="relative max-h-[88dvh] max-w-3xl" onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
               onClick={() => setLightboxImage(null)}
-              className="absolute -top-3 -right-3 h-8 w-8 rounded-full bg-white text-nuit shadow-lg flex items-center justify-center hover:bg-brume"
+              className="absolute -right-2 -top-2 flex h-9 w-9 items-center justify-center rounded-full bg-white text-nuit shadow-lg transition hover:bg-brume"
               aria-label="Fermer l'aperçu"
             >
-              <X className="w-4 h-4" />
+              <X className="h-4 w-4" />
             </button>
             <img
               src={lightboxImage}
               alt="Aperçu photo plein écran"
               referrerPolicy="no-referrer"
-              className="max-h-[82vh] w-auto rounded-card shadow-2xl border border-white/15 object-contain"
+              className="max-h-[84dvh] w-auto rounded-2xl border border-white/15 object-contain shadow-2xl"
             />
           </div>
         </div>

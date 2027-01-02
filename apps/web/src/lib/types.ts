@@ -348,6 +348,7 @@ export interface Order {
   chargedTotal?: number;
   deliveryFee?: number;
   noDeliveryNeeded?: boolean;
+  paymentReminderDisabled?: boolean;
   deliveryNegotiationStatus?: 'NONE' | 'PENDING_DRIVER' | 'COUNTERED' | 'AGREED';
   deliveryAddress?: Address;
   currency: Currency;

@@ -137,7 +137,7 @@ function DisputeCard({
     } catch (err: any) {
       setAiError(
         err?.response?.data?.message ||
-          "Analyse IA indisponible : démarrez Ollama en local ou vérifiez le service en ligne.",
+          "L'analyse est momentanément indisponible. Réessayez dans quelques instants.",
       );
     } finally {
       setAiLoading(false);
@@ -338,7 +338,7 @@ function DisputeCard({
               <span>Synthèse & Recommandation IA (Décision finale Super Admin)</span>
             </span>
             <span className="font-mono text-[10px] text-brume/60">
-              {aiAnalysis.engine === 'ollama' ? `Ollama local (${aiAnalysis.model})` : `Cloud (${aiAnalysis.model})`}
+              Synthèse automatique
             </span>
           </div>
           <p className="text-brume/90 leading-relaxed">{aiAnalysis.summary}</p>

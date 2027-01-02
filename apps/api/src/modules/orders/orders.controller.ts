@@ -2,7 +2,7 @@ import { Body, Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/co
 import { Throttle } from '@nestjs/throttler';
 import { PaymentMethodCode, RoleName } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { IsEnum, IsNumber, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsEnum, IsNumber, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { AuthenticatedUser, CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -30,6 +30,11 @@ class ReconcileExpiredOrdersDto {
   maxAgeHours?: number;
 }
 
+class SetPaymentReminderDto {
+  @IsBoolean()
+  disabled: boolean;
+}
+
 @UseGuards(JwtAuthGuard)
 @Controller('orders')
 export class OrdersController {
@@ -49,6 +54,13 @@ export class OrdersController {
     @Body() dto: ReconcileExpiredOrdersDto,
   ) {
     return this.orders.releaseExpiredPendingOrders(admin, dto.maxAgeHours);
+  }
+
+  @UseGuards(RolesGuard)
+  @Roles(RoleName.ADMIN, RoleName.SUPER_ADMIN)
+  @Post('reminders/dispatch')
+  dispatchPaymentReminders() {
+    return this.orders.processPendingPaymentReminders();
   }
 
   @Get()
@@ -74,6 +86,16 @@ export class OrdersController {
   @Post(':id/release-escrow')
   releaseEscrow(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
     return this.orders.releaseEscrow(user, id);
+  }
+
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @Patch(':id/payment-reminder')
+  setPaymentReminder(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: SetPaymentReminderDto,
+  ) {
+    return this.orders.setPaymentReminderPreference(user, id, dto.disabled);
   }
 
   @Get(':id')

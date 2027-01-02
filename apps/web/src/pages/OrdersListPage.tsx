@@ -21,6 +21,8 @@ import {
   Check,
   ImagePlus,
   Camera,
+  Bell,
+  BellOff,
 } from 'lucide-react';
 import { api, isRealApiMode } from '../lib/api';
 import {
@@ -122,6 +124,7 @@ export function OrdersListPage() {
   const [filterTab, setFilterTab] = useState<'ALL' | 'UNPAID' | 'PAID' | 'COMPLETED'>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [payingOrderId, setPayingOrderId] = useState<string | null>(null);
+  const [updatingReminderOrderId, setUpdatingReminderOrderId] = useState<string | null>(null);
   const [expandedPayOrderId, setExpandedPayOrderId] = useState<string | null>(null);
   const [selectedMethod, setSelectedMethod] = useState<PaymentMethodCodeType>('MOBILE_MONEY_MPESA');
   const [payPhone, setPayPhone] = useState(user?.phone || '+243820001122');
@@ -232,6 +235,42 @@ export function OrdersListPage() {
       load();
     } catch {
       setActionMessage('Erreur lors de la confirmation.');
+    }
+  }
+
+  async function handleTogglePaymentReminder(order: Order) {
+    const nextDisabled = !order.paymentReminderDisabled;
+    setUpdatingReminderOrderId(order.id);
+    setActionMessage(null);
+    try {
+      const { data } = await api.patch<{
+        orderId: string;
+        paymentReminderDisabled: boolean;
+      }>(`/orders/${encodeURIComponent(order.id)}/payment-reminder`, {
+        disabled: nextDisabled,
+      });
+      const resolvedDisabled = Boolean(data?.paymentReminderDisabled ?? nextDisabled);
+      setOrders((prev) =>
+        prev.map((item) =>
+          item.id === order.id ? { ...item, paymentReminderDisabled: resolvedDisabled } : item,
+        ),
+      );
+      setActionMessage(
+        resolvedDisabled
+          ? `Rappels hebdomadaires désactivés uniquement pour la commande ${order.orderNumber}.`
+          : `Rappels hebdomadaires réactivés pour la commande ${order.orderNumber}.`,
+      );
+    } catch (error: unknown) {
+      const apiMessage = isAxiosError<{ message?: string | string[] }>(error)
+        ? error.response?.data?.message
+        : undefined;
+      setActionMessage(
+        Array.isArray(apiMessage)
+          ? apiMessage.join(' ')
+          : apiMessage || 'Impossible de mettre à jour le rappel pour cette commande.',
+      );
+    } finally {
+      setUpdatingReminderOrderId(null);
     }
   }
 
@@ -870,6 +909,38 @@ export function OrdersListPage() {
                     {isUnpaid && (
                       <button
                         type="button"
+                        disabled={updatingReminderOrderId === order.id}
+                        onClick={() => void handleTogglePaymentReminder(order)}
+                        aria-pressed={!order.paymentReminderDisabled}
+                        className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-card border text-xs font-semibold transition disabled:opacity-50 ${
+                          order.paymentReminderDisabled
+                            ? 'border-encre/15 bg-brume/60 text-encre/60 hover:border-seve hover:text-seve'
+                            : 'border-safran/50 bg-safran/10 text-nuit hover:bg-safran/20'
+                        }`}
+                        title={
+                          order.paymentReminderDisabled
+                            ? 'Réactiver les rappels hebdomadaires pour cette commande'
+                            : 'Désactiver les rappels hebdomadaires uniquement pour cette commande'
+                        }
+                      >
+                        {order.paymentReminderDisabled ? (
+                          <BellOff className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <Bell className="w-3.5 h-3.5 shrink-0 text-seve" />
+                        )}
+                        <span>
+                          {updatingReminderOrderId === order.id
+                            ? 'Mise à jour…'
+                            : order.paymentReminderDisabled
+                            ? 'Rappel désactivé · Réactiver'
+                            : 'Rappel 7j actif · Désactiver'}
+                        </span>
+                      </button>
+                    )}
+
+                    {isUnpaid && (
+                      <button
+                        type="button"
                         disabled={payingOrderId === order.id}
                         onClick={() =>
                           expandedPayOrderId === order.id
@@ -939,6 +1010,13 @@ export function OrdersListPage() {
                     )}
                   </div>
                 </div>
+                {isUnpaid && (
+                  <p className="text-[11px] text-encre/55 px-1">
+                    {order.paymentReminderDisabled
+                      ? 'Rappels hebdomadaires désactivés uniquement pour cette commande.'
+                      : 'Rappel automatique après 7 jours sans paiement, puis chaque semaine jusqu’au règlement ou à la désactivation pour cette commande.'}
+                  </p>
+                )}
               </div>
             );
           })}

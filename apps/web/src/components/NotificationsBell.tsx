@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { BellRing, Volume2, VolumeX } from 'lucide-react';
+import { BellOff, BellRing, Volume2, VolumeX } from 'lucide-react';
+import { api } from '../lib/api';
 import { useAuth } from '../lib/auth-context';
 import { safeGoogleMapsUrl, useNotifications } from '../lib/notification-alerts';
 
@@ -19,7 +20,26 @@ export function NotificationsBell({ variant = 'header' }: { variant?: 'header' |
     markAllRead,
   } = useNotifications();
   const [open, setOpen] = useState(false);
+  const [disabledOrderIds, setDisabledOrderIds] = useState<Record<string, boolean>>({});
+  const [disablingOrderId, setDisablingOrderId] = useState<string | null>(null);
+  const [reminderError, setReminderError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  async function handleDisableOrderReminder(orderId: string, notif: (typeof notifications)[number]) {
+    setDisablingOrderId(orderId);
+    setReminderError(null);
+    try {
+      await api.patch(`/orders/${encodeURIComponent(orderId)}/payment-reminder`, {
+        disabled: true,
+      });
+      setDisabledOrderIds((prev) => ({ ...prev, [orderId]: true }));
+      void markRead(notif);
+    } catch {
+      setReminderError('Impossible de désactiver ce rappel pour le moment.');
+    } finally {
+      setDisablingOrderId(null);
+    }
+  }
 
   useEffect(() => {
     if (!user) setOpen(false);
@@ -151,24 +171,63 @@ export function NotificationsBell({ variant = 'header' }: { variant?: 'header' |
                     Annonce officielle
                   </span>
                 )}
+                {n.type === 'order.payment_reminder' && (
+                  <span className="inline-block mb-1 px-1.5 py-0.5 rounded bg-safran/25 text-nuit text-[9px] font-semibold uppercase tracking-wider">
+                    Rappel de paiement
+                  </span>
+                )}
                 <p className="text-xs font-semibold text-nuit">{n.title}</p>
                 <p className="text-xs text-encre/65 mt-0.5 break-words">{n.body}</p>
-                {typeof n.data?.route === 'string' &&
-                  n.data.route.startsWith('/') &&
-                  !n.data.route.startsWith('//') && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void markRead(n);
-                        setOpen(false);
-                        navigate(n.data!.route as string);
-                      }}
-                      className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-card bg-seve hover:bg-seve/90 text-brume text-[11px] font-display font-bold transition"
-                    >
-                      <span>Ouvrir</span>
-                    </button>
-                  )}
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  {typeof n.data?.route === 'string' &&
+                    n.data.route.startsWith('/') &&
+                    !n.data.route.startsWith('//') && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void markRead(n);
+                          setOpen(false);
+                          navigate(n.data!.route as string);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-card bg-seve hover:bg-seve/90 text-brume text-[11px] font-display font-bold transition"
+                      >
+                        <span>Ouvrir</span>
+                      </button>
+                    )}
+                  {n.type === 'order.payment_reminder' &&
+                    typeof n.data?.orderId === 'string' &&
+                    n.data.orderId.trim().length > 0 && (() => {
+                      const reminderOrderId = n.data!.orderId as string;
+                      const alreadyDisabled = Boolean(disabledOrderIds[reminderOrderId]);
+                      return alreadyDisabled ? (
+                        <span className="inline-flex items-center gap-1 rounded-card bg-encre/5 px-2 py-1 text-[10px] font-medium text-encre/60">
+                          <BellOff className="h-3 w-3 shrink-0" />
+                          <span>Rappel désactivé pour cette commande</span>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={disablingOrderId === reminderOrderId}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleDisableOrderReminder(reminderOrderId, n);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-card border border-encre/15 bg-white px-2 py-1 text-[10px] font-semibold text-encre/75 transition hover:border-wax/40 hover:text-wax disabled:opacity-50"
+                        >
+                          <BellOff className="h-3 w-3 shrink-0" />
+                          <span>
+                            {disablingOrderId === reminderOrderId
+                              ? 'Désactivation…'
+                              : 'Désactiver pour cette commande'}
+                          </span>
+                        </button>
+                      );
+                    })()}
+                </div>
+                {n.type === 'order.payment_reminder' && reminderError && (
+                  <p className="mt-1 text-[10px] font-medium text-wax">{reminderError}</p>
+                )}
                 {n.actionUrl && (
                   <a
                     href={n.actionUrl}
